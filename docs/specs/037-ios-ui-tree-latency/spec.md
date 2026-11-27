@@ -1,0 +1,26 @@
+# iOS UI-tree latency benchmark
+
+Status: approved on 2026-11-18. The requester replied “ok” to the benchmark specification after approving the simulator-first [intent](intent.md) in the ticket #89 Codex chat.
+
+## Fixture and execution
+
+Build a small simulator app exposing stable accessibility identifiers. Mirror the six static transitions in the [existing UI-tree benchmark](../../../test/device/automated/ui-tree-performance/benchmark.ts): open the saved session, activate it, return home, reopen the active session, deactivate it, and stop. Run the journey through the built MCP server over stdio using light verification and compact responses. Assert the expected UI after every transition.
+
+The same fixture exposes a network scenario. The app starts a request to a loopback HTTP server owned by the harness and shows a loading element. The harness confirms that an MCP observation contains loading and lacks ready and value. The server then waits 100 ms or 1,500 ms and sends a ready response with a per-attempt value. After the recorded monotonic send event, the harness requests a fresh observation and checks for both ready and the matching value in that observation. The acquisition supplying the assertion must have started after the send event. Delays run as separate cases. Bound fixture requests, response synchronization, and MCP calls.
+
+Reuse the repository's stdio and reporting helpers where they support these timings and lifecycle requirements. Keep the Android benchmark runnable with its existing inputs. The iOS runner targets one explicitly selected, booted simulator through the existing tool arguments. It verifies simulator selection, the configured idb installation, fixture build, server identity, and checkout cleanliness before resetting fixture state. Run sequentially and reset only the benchmark app and local server state between attempts. Close owned servers and terminate the fixture on completion, interruption, or failure. If cleanup or child-process exit cannot be confirmed, stop sampling and record the failure.
+
+## Measurement and artifacts
+
+Run three warm-ups and ten measured attempts per case. A smoke run validates setup and assertions without producing performance evidence. Measure the full MCP round trip from request write to complete response. Report setup and deliberate network delay separately, with timing boundaries and overlap documented. Preserve every failed attempt with its case, phase, and safe failure code. Exclude failures and warm-ups from percentiles. A measured failure invalidates the run for acceptance.
+
+Apply [Spec 019, sections 7–9](../019-ui-tree-observation-performance/spec.md#7-measurement-contract). Count each platform hierarchy command attempt once, including retries and invalid output. Link each consumer to its supplying acquisition by ID, with purpose, step and relative dispatch order. Report p50/p95 by case and by step and purpose where applicable. Break out device metadata, idb capability probes, intentional waits, hierarchy command time, JSON parsing and conversion, selector resolution, dispatch, and verification elapsed time, budget and outcome. Include enough per-attempt records to recompute the totals and identify overlaps. Keep instrumentation opt-in and preserve existing MCP schemas, errors and default behavior.
+
+Save JSON and a Markdown summary with a reproduction command, exact server commit and build hash, package version, fixture hash, simulator model and runtime build, Xcode and idb versions, host and display settings, timeouts, and sample counts. Check the built server and fixture identity throughout the run. Limit persisted data to timing, provenance, fixture step names and sanitized failure details. Omit raw trees, UI text, response values, identifiers for actual devices or installed apps, screenshots, logs and network payloads. Record physical iOS coverage as unmeasured and update the benchmark index and applicable coverage documents.
+
+## Acceptance
+
+1. The static and both network cases complete on the isolated simulator under the sampling protocol with zero measured failures. JSON and Markdown agree on attempt counts, failures and percentiles. The report identifies the dominant measured phase or documents why the evidence is inconclusive.
+2. Focused tests cover physical read counting on retries and invalid output, acquisition-to-consumer linkage, post-dispatch freshness, independent two-sample stabilization, device isolation, and waiting for hierarchy subprocess exit after timeout or cancellation. Demonstrate that a pre-response acquisition cannot satisfy the network assertion.
+3. Run repository verification and applicable device checks. If a prerequisite blocks a case, record the failing phase and concrete error, retain any completed evidence, and leave the affected case unmeasured.
+4. Use a clean instrumented baseline before considering a runtime change. A later candidate requires separate scope approval and matched fixture, build instrumentation and simulator settings, alternating baseline/candidate pairs, zero measured failures, at least 15% static p50 improvement, and no more than 5% p95 regression in any case. Preserve the existing freshness and cleanup guarantees.

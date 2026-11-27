@@ -12,26 +12,29 @@ export async function collectGetUITree(deviceId: string = "booted"): Promise<Get
   try {
     device = await measurement.timed('metadata_ms', () => getIOSDeviceMetadata(deviceId))
   } catch (error) {
-    measurement.setOutcome('unavailable')
     measurement.finish()
     throw error
   }
   const deviceKey = `ios:${device.id}`
-
   const idbExists = await measurement.timed('capability_check_ms', () => isIDBInstalled());
   if (!idbExists) {
     const snapshotMetadata = deriveSnapshotMetadata(deviceKey, null, 'ui_tree')
-    measurement.setOutcome('unavailable')
     measurement.finish()
     return missingIDBResponse(device, snapshotMetadata)
   }
 
   const targetUdid = (device.id && device.id !== 'booted') ? device.id : undefined;
 
-  const acquisition = await readIOSTree(targetUdid, measurement)
+  let acquisition
+  try {
+    acquisition = await readIOSTree(targetUdid, measurement)
+  } catch (error) {
+    measurement.finish()
+    throw error
+  }
   if (!acquisition.success) {
     const snapshotMetadata = deriveSnapshotMetadata(deviceKey, null, 'ui_tree')
-    measurement.setOutcome('unavailable'); measurement.finish()
+    measurement.finish()
     return {
       device, screen: '', resolution: { width: 0, height: 0 }, elements: [], ...snapshotMetadata,
       error: 'Failed to retrieve valid UI dump after 3 attempts.'
@@ -76,7 +79,6 @@ export async function collectGetUITree(deviceId: string = "booted"): Promise<Get
     return response
   } catch (e) {
     const snapshotMetadata = deriveSnapshotMetadata(deviceKey, null, 'ui_tree')
-    measurement.setOutcome('unavailable')
     measurement.finish()
     return {
       device,

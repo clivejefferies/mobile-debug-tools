@@ -128,6 +128,8 @@ async function verifyAction(s: Action) {
     markEvidenceVerification()
     s.observationAvailable = !!tree && !tree.error
     recordObservationEvent({
+      step_id: args._stepId as string | undefined,
+      purpose: 'verification',
       verification_budget_ms: controls.verificationTimeoutMs,
       verification_elapsed_ms: performance.now() - verificationStarted,
       verification_outcome: s.observationAvailable ? 'observed' : 'unavailable',

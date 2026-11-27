@@ -15,6 +15,7 @@ async function run() {
   const previousMetrics = process.env.MOBILE_DEBUG_MCP_UI_TREE_METRICS
   const previousSlow = process.env.MCP_FAKE_IDB_SLOW
   const previousMarker = process.env.MCP_FAKE_IDB_CLOSE_MARKER
+  const previousInvalid = process.env.MCP_FAKE_IDB_INVALID_ONCE
   const previousWrite = process.stderr.write
   const lines: string[] = []
   writeFileSync(idbPath, `#!/usr/bin/env node
@@ -24,6 +25,9 @@ else if (args.includes('ui describe-all')) {
   if (process.env.MCP_FAKE_IDB_SLOW === '1') {
     process.on('SIGTERM', () => setTimeout(() => { require('fs').writeFileSync(process.env.MCP_FAKE_IDB_CLOSE_MARKER, 'closed'); process.exit(0) }, 50))
     setInterval(() => {}, 1000)
+  } else if (process.env.MCP_FAKE_IDB_INVALID_ONCE && !require('fs').existsSync(process.env.MCP_FAKE_IDB_INVALID_ONCE)) {
+    require('fs').writeFileSync(process.env.MCP_FAKE_IDB_INVALID_ONCE, 'invalid')
+    console.log('{invalid')
   } else console.log(JSON.stringify({ AXElementType: 'Button', AXLabel: 'Ready', AXFrame: { x: 0, y: 0, width: 50, height: 50 } }))
 }
 else process.exit(1)
@@ -51,11 +55,27 @@ console.log(JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-
     const events = lines.map((line) => JSON.parse(line))
     assert.equal(events.filter((event) => event.type === 'physical_read_started').length, 2)
     assert.equal(events.filter((event) => event.type === 'physical_read_completed' && event.success).length, 2)
+    process.env.MCP_FAKE_IDB_INVALID_ONCE = path.join(directory, 'invalid-once')
+    lines.length = 0
+    const retried = await observe.getUITree('fake-a')
+    assert.equal(retried.error, undefined)
+    const retryEvents = lines.filter(line => line.startsWith("{")).map(line => JSON.parse(line))
+    const starts = retryEvents.filter(event => event.type === 'physical_read_started')
+    const parseFailure = retryEvents.find(event => event.stage === 'parse_ms' && event.success === false)
+    const consumer = retryEvents.find(event => event.type === 'observation_consumer')
+    assert.deepEqual(starts.map(event => event.attempt_index), [1, 2])
+    assert.equal(parseFailure.attempt_index, 1)
+    assert.ok(starts.every(event => event.acquisition_id === consumer.acquisition_id))
+    delete process.env.MCP_FAKE_IDB_INVALID_ONCE
+    lines.length = 0
     const marker = path.join(directory, 'idb-closed')
     process.env.MCP_FAKE_IDB_SLOW = '1'
     process.env.MCP_FAKE_IDB_CLOSE_MARKER = marker
     await assert.rejects(() => runWithBudget(1200, () => observe.getUITree('fake-a')), /ACTION_TIMEOUT/)
     assert.equal(existsSync(marker), true, 'budget expiry waits for idb child close')
+    const timedOut = lines.filter(line => line.startsWith("{")).map(line => JSON.parse(line))
+    assert.equal(timedOut.filter(event => event.type === 'physical_read_completed' && !event.success).length, 1)
+    assert.equal(timedOut.filter(event => event.type === 'acquisition_completed' && event.outcome === 'unavailable').length, 1)
     delete process.env.MCP_FAKE_IDB_SLOW
     const recovered = await observe.getUITree('fake-a')
     assert.equal(recovered.error, undefined, 'a cancelled iOS observation is not reused')
@@ -71,6 +91,8 @@ console.log(JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-
     else process.env.MCP_FAKE_IDB_SLOW = previousSlow
     if (previousMarker === undefined) delete process.env.MCP_FAKE_IDB_CLOSE_MARKER
     else process.env.MCP_FAKE_IDB_CLOSE_MARKER = previousMarker
+    if (previousInvalid === undefined) delete process.env.MCP_FAKE_IDB_INVALID_ONCE
+    else process.env.MCP_FAKE_IDB_INVALID_ONCE = previousInvalid
     rmSync(directory, { recursive: true, force: true })
     resetSnapshotMetadataForTests()
   }

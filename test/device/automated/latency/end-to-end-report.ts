@@ -7,6 +7,10 @@ export interface RequestMetric {
 }
 export interface TreeMetric {
   event: 'ui_tree_metric'; type: string; stage?: string; elapsed_ms?: number
+  host_monotonic_ns?: string; attempt_index?: number; step_id?: string; purpose?: string
+  consumer_step_id?: string; consumer_purpose?: string; reused_observations?: number
+  target_resolution_ms?: number; dispatch_ms?: number; verification_elapsed_ms?: number
+  verification_budget_ms?: number; verification_outcome?: string; verification_budget_expired?: boolean
   acquisition_id?: string; success?: boolean; durations_ms?: Record<string, number>
 }
 export interface RequestSample {
@@ -84,7 +88,13 @@ export function parseMetric(line: string): RequestMetric | TreeMetric | null {
     if (value.event === 'ui_tree_metric' && typeof value.type === 'string' &&
       (value.elapsed_ms === undefined || finite(value.elapsed_ms))) return { event: value.event, type: value.type,
       stage: value.stage, elapsed_ms: value.elapsed_ms, acquisition_id: value.acquisition_id,
-      success: value.success, durations_ms: value.durations_ms }
+      success: value.success, durations_ms: value.durations_ms,
+      host_monotonic_ns: value.host_monotonic_ns, attempt_index: value.attempt_index,
+      step_id: value.step_id, purpose: value.purpose, consumer_step_id: value.consumer_step_id,
+      consumer_purpose: value.consumer_purpose, reused_observations: value.reused_observations,
+      target_resolution_ms: value.target_resolution_ms, dispatch_ms: value.dispatch_ms,
+      verification_elapsed_ms: value.verification_elapsed_ms, verification_budget_ms: value.verification_budget_ms,
+      verification_outcome: value.verification_outcome, verification_budget_expired: value.verification_budget_expired }
   } catch { /* Non-metric stderr is intentionally discarded. */ }
   return null
 }

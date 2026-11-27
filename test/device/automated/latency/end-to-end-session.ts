@@ -47,7 +47,7 @@ export class BenchmarkSession {
   abort() { this.interrupted.abort() }
   async close() { await this.client.close(); await this.transport.close() }
 
-  async call(tool: string, args: Record<string, unknown>, samples: RequestSample[]) {
+  async call(tool: string, args: Record<string, unknown>, samples: RequestSample[], timeout = 300000) {
     if (this.interrupted.signal.aborted) throw new UnsafeMeasurement('INTERRUPTED')
     this.events = []
     const started = performance.now()
@@ -56,7 +56,7 @@ export class BenchmarkSession {
     try {
       const response = await this.client.callTool({ name: tool,
         arguments: { platform: 'android', deviceId: this.deviceId, ...args }
-      }, undefined, { timeout: 300000, signal: this.interrupted.signal })
+      }, undefined, { timeout, signal: this.interrupted.signal })
       sample.elapsed_ms = performance.now() - started
       console.log(`  ${tool}: ${Math.round(sample.elapsed_ms)} ms`)
       sample.response_bytes = Buffer.byteLength(JSON.stringify(response))
