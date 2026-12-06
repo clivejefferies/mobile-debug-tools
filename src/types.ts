@@ -405,6 +405,7 @@ export interface ExpectScreenResponse {
 }
 
 export interface ExpectElementVisibleResponse {
+  device?: DeviceInfo;
   success: boolean;
   selector: {
     text?: string;
@@ -475,6 +476,7 @@ export interface AdjustControlResponse extends ActionExecutionResult {
 }
 
 export interface WaitForUIChangeResponse {
+  device?: DeviceInfo;
   readiness?: ReadinessSummary;
   success: boolean;
   observed_change: 'hierarchy_diff' | 'text_change' | 'state_change' | null;

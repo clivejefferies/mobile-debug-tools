@@ -2,6 +2,9 @@ import { observeDeviceReadiness } from '../../observe/device-readiness.js'
 import type { UiSelector as ExpectElementSelectorArg } from '../../contracts/selector.js'
 import { markEvidenceVerification } from '../../observe/evidence.js'
 import { withReadyWait } from '../../observe/readiness-service.js'
+import { isBudgetExpired, isParentBudgetExpired, runWithBudget } from '../../utils/operation-budget.js'
+import { withCapturedDevice } from '../../utils/resolve-device.js'
+import { buildObservationTrace } from '../../interact/interaction-trace.js'
 
 import { ToolsInteract } from '../../interact/index.js'
 import { recordObservationEvent, withObservationContext } from '../../observe/performance-metrics.js'
@@ -44,7 +47,20 @@ export async function handleExpectElementVisible(args: ToolCallArgs) {
   const poll_interval_ms = getNumberArg(args, 'poll_interval_ms')
   const platform = getStringArg(args, 'platform') as PlatformArg | undefined
   const deviceId = getStringArg(args, 'deviceId')
-  const res = await ToolsInteract.expectElementVisibleHandler({ selector, element_id, timeout_ms, poll_interval_ms, platform, deviceId })
+  const budgetMs = Math.max(1, timeout_ms ?? 5000)
+  const ownDeadline = performance.now() + budgetMs
+  const res = await withCapturedDevice(async (capture) => {
+    try {
+      return await runWithBudget(budgetMs, () => ToolsInteract.expectElementVisibleHandler({ selector, element_id, timeout_ms, poll_interval_ms, platform, deviceId }))
+    } catch (error) {
+      if (!isBudgetExpired(error) || isParentBudgetExpired() || Math.floor(ownDeadline - performance.now()) > 0) throw error
+      const reason = 'UI observation did not complete within timeout'
+      return { ...(capture.device ? { device: capture.device } : {}), success: false, selector, element_id: element_id ?? null, expected_condition: 'visible' as const,
+        observed: { status: 'timeout', matched_count: 0, condition_satisfied: false, selected_index: null, last_matched_element: null },
+        reason, failure_code: 'TIMEOUT' as const, retryable: true,
+        trace: buildObservationTrace({ actionType: 'expect_element_visible', stage: 'verify', success: false, attempts: 1, metadata: { selector, element_id: element_id ?? null, status: 'timeout', reason } }) }
+    }
+  })
   return wrapResponse(res)
 }
 
@@ -103,8 +119,25 @@ export async function handleWaitForUI(args: ToolCallArgs) {
   const platform = getStringArg(args, 'platform') as PlatformArg | undefined
   const deviceId = getStringArg(args, 'deviceId')
   const execute = (targetPlatform = platform, targetId = deviceId) => ToolsInteract.waitForUIHandler({ selector, condition, timeout_ms, poll_interval_ms, match, retry, platform: targetPlatform, deviceId: targetId })
-  const res = args.requireReady === true ? await withReadyWait({ platform, deviceId }, timeout_ms,
-    device => execute(device.platform as PlatformArg, device.id), (code, elapsed, samples) => ({ status: 'timeout', error: { code, message: 'Readiness wait could not complete' }, metrics: { latency_ms: elapsed, poll_count: samples, attempts: samples ? 1 : 0 }, requested: { selector, condition, match }, observed: { matched_count: 0, condition_satisfied: false, selected_index: null, last_matched_element: null } })) : await execute()
+  if (args.requireReady === true) {
+    const res = await withReadyWait({ platform, deviceId }, timeout_ms,
+      device => execute(device.platform as PlatformArg, device.id), (code, elapsed, samples) => ({ status: 'timeout', error: { code, message: code === 'DEVICE_UNAVAILABLE' ? 'Readiness wait could not complete' : 'UI observation did not complete within timeout' }, metrics: { latency_ms: elapsed, poll_count: samples, attempts: samples ? 1 : 0 }, requested: { selector: selector ?? {}, condition, match: typeof match?.index === 'number' ? { index: match.index } : null }, observed: { matched_count: 0, condition_satisfied: false, selected_index: null, last_matched_element: null } }))
+    return wrapResponse(res)
+  }
+  const maxAttempts = retry?.max_attempts ? Math.max(1, retry.max_attempts) : 1
+  const backoffMs = retry?.backoff_ms ? Math.max(0, retry.backoff_ms) : 0
+  const totalBudgetMs = Math.max(1, maxAttempts * timeout_ms + (maxAttempts - 1) * backoffMs)
+  const started = Date.now(), ownDeadline = performance.now() + totalBudgetMs
+  const res = await withCapturedDevice(async (capture) => {
+    try { return await runWithBudget(totalBudgetMs, () => execute()) }
+    catch (error) {
+      if (!isBudgetExpired(error) || isParentBudgetExpired() || Math.floor(ownDeadline - performance.now()) > 0) throw error
+      return { status: 'timeout', ...(capture.device ? { device: capture.device } : {}), error: { code: 'TIMEOUT', message: 'UI observation did not complete within timeout' },
+        metrics: { latency_ms: Date.now() - started, poll_count: 1, attempts: maxAttempts },
+        requested: { selector: selector ?? {}, condition, match: typeof match?.index === 'number' ? { index: match.index } : null },
+        observed: { matched_count: 0, condition_satisfied: false, selected_index: null, last_matched_element: null } }
+    }
+  })
   return wrapResponse(res)
 }
 
@@ -118,8 +151,22 @@ export async function handleWaitForUIChange(args: ToolCallArgs) {
   const scope = getStringArg(args, 'scope') as 'screen' | 'subtree' | undefined
   const target = getStringArg(args, 'target')
   const execute = (targetPlatform = platform, targetId = deviceId) => ToolsInteract.waitForUIChangeHandler({ platform: targetPlatform, deviceId: targetId, timeout_ms, stability_window_ms, expected_change, scope, target })
-  const res = args.requireReady === true ? await withReadyWait({ platform, deviceId }, timeout_ms,
-    device => execute(device.platform as PlatformArg, device.id), (code, elapsed) => ({ success: false, timeout: true, observed_change: null, elapsed_ms: elapsed, reason: code, error: { code, message: 'Readiness wait could not complete' } })) : await execute()
+  if (args.requireReady === true) {
+    const res = await withReadyWait({ platform, deviceId }, timeout_ms,
+      device => execute(device.platform as PlatformArg, device.id), (code, elapsed) => ({ success: false, timeout: true, observed_change: null, elapsed_ms: elapsed, reason: code, error: { code, message: 'Readiness wait could not complete' } }))
+    return wrapResponse(res)
+  }
+  const budgetMs = Math.max(1, timeout_ms)
+  const started = Date.now(), ownDeadline = performance.now() + budgetMs
+  const res = await withCapturedDevice(async (capture) => {
+    try { return await runWithBudget(budgetMs, () => execute()) }
+    catch (error) {
+      if (!isBudgetExpired(error) || isParentBudgetExpired() || Math.floor(ownDeadline - performance.now()) > 0) throw error
+      return { ...(capture.device ? { device: capture.device } : {}), success: false, observed_change: null, snapshot_freshness_ms: null, timeout: true,
+        elapsed_ms: Date.now() - started, expected_change, loading_state: null, scope: scope === 'subtree' ? 'subtree' : 'screen',
+        target: target ?? null, stability_state: 'transient', change_summary: null, reason: 'timeout' }
+    }
+  })
   return wrapResponse(res)
 }
 

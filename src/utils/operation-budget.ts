@@ -4,6 +4,22 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 export interface OperationBudget { deadline: number; dispatchStarted: boolean; parent?: OperationBudget }
 const budgets = new AsyncLocalStorage<OperationBudget>()
 export function hasFiniteBudget() { return Number.isFinite(budgets.getStore()?.deadline) }
+export function isDispatchStarted() { return !!budgets.getStore()?.dispatchStarted }
+export function isParentBudgetExpired() {
+  for (let ancestor = budgets.getStore()?.parent; ancestor; ancestor = ancestor.parent) {
+    if (Number.isFinite(ancestor.deadline) && Math.floor(ancestor.deadline - performance.now()) <= 0) return true
+  }
+  return false
+}
+export function isBudgetExpired(error?: unknown) {
+  if (error instanceof Error && error.message === 'ACTION_TIMEOUT') return true
+  if (/\bACTION_TIMEOUT\b/.test(String(error ?? ''))) return true
+  if (!hasFiniteBudget()) return false
+  try { remainingBudget(); return false } catch { return true }
+}
+export function rethrowBudgetExpired(error?: unknown) {
+  if (isBudgetExpired(error)) throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
+}
 export function runWithBudget<T>(timeoutMs: number, operation: (budget: OperationBudget) => Promise<T>) {
   const parent = budgets.getStore()
   const budget = { deadline: Math.min(parent?.deadline ?? Infinity, performance.now() + timeoutMs), dispatchStarted: false, parent }

@@ -21,11 +21,12 @@ import type { ScreenFingerprintResponse, UiElement, ResolvedUiElementContext } f
 import { _normalizeBounds, _computeElementId, _resolvedTargetFromElement } from './targeting/element-helpers.js'
 import { _collectSubtreeIndices } from './waits/ui-change-helpers.js'
 import { isConditionBlocked } from './conditional-action.js'
+import { isDispatchStarted, rethrowBudgetExpired } from '../utils/operation-budget.js'
 import { AndroidInteract } from './android.js';
 import { iOSInteract } from './ios.js';
 export { AndroidInteract, iOSInteract };
 
-import { resolveTargetDevice } from '../utils/resolve-device.js'
+import { resolveTargetDevice, withResolvedDevice } from '../utils/resolve-device.js'
 import { ToolsObserve } from '../observe/index.js'
 import { buildActionExecutionResult } from '../runtime/action-results.js'
 import type {
@@ -98,7 +99,8 @@ export class ToolsInteract {
     try {
       const fingerprint = await ToolsObserve.getScreenFingerprintHandler({ platform, deviceId }) as ScreenFingerprintResponse | null
       return fingerprint?.fingerprint ?? null
-    } catch {
+    } catch (error) {
+      if (!isDispatchStarted()) rethrowBudgetExpired(error)
       return null
     }
   }
@@ -154,7 +156,7 @@ export class ToolsInteract {
 
   static async tapHandler({ platform, x, y, deviceId, timeoutMs }: { platform?: 'android' | 'ios', x: number, y: number, deviceId?: string, timeoutMs?: number }) {
     const { interact, resolved } = await ToolsInteract.getInteractionService(platform, deviceId)
-    return await interact.tap(x, y, resolved.id, timeoutMs)
+    return await withResolvedDevice(resolved, () => interact.tap(x, y, resolved.id, timeoutMs))
   }
 
   private static _getResolvedElement(elementId: string, platform?: 'android' | 'ios', deviceId?: string) {
@@ -221,22 +223,22 @@ export class ToolsInteract {
 
   static async swipeHandler({ platform = 'android', x1, y1, x2, y2, duration, deviceId, timeoutMs }: { platform?: 'android' | 'ios', x1: number, y1: number, x2: number, y2: number, duration: number, deviceId?: string, timeoutMs?: number }) {
     const { interact, resolved } = await ToolsInteract.getInteractionService(platform, deviceId)
-    return await interact.swipe(x1, y1, x2, y2, duration, resolved.id, timeoutMs)
+    return await withResolvedDevice(resolved, () => interact.swipe(x1, y1, x2, y2, duration, resolved.id, timeoutMs))
   }
 
   static async typeTextHandler({ text, deviceId, timeoutMs }: { text: string, deviceId?: string, timeoutMs?: number }) {
     const resolved = await resolveTargetDevice({ platform: 'android', deviceId })
-    return await new AndroidInteract().typeText(text, resolved.id, timeoutMs)
+    return await withResolvedDevice(resolved, () => new AndroidInteract().typeText(text, resolved.id, timeoutMs))
   }
 
   static async pressBackHandler({ deviceId, timeoutMs }: { deviceId?: string, timeoutMs?: number }) {
     const resolved = await resolveTargetDevice({ platform: 'android', deviceId })
-    return await new AndroidInteract().pressBack(resolved.id, timeoutMs)
+    return await withResolvedDevice(resolved, () => new AndroidInteract().pressBack(resolved.id, timeoutMs))
   }
 
   static async scrollToElementHandler({ platform, selector, direction = 'down', maxScrolls = 10, scrollAmount = 0.7, deviceId }: { platform: 'android' | 'ios', selector: { text?: string, resourceId?: string, contentDesc?: string, className?: string }, direction?: 'down' | 'up', maxScrolls?: number, scrollAmount?: number, deviceId?: string }) {
     const { interact, resolved } = await ToolsInteract.getInteractionService(platform, deviceId)
-    return await interact.scrollToElement(selector, direction, maxScrolls, scrollAmount, resolved.id)
+    return await withResolvedDevice(resolved, () => interact.scrollToElement(selector, direction, maxScrolls, scrollAmount, resolved.id))
   }
 
   static async findElementHandler(input: FindInput): Promise<FindElementResponse> {

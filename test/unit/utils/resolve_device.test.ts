@@ -25,8 +25,17 @@ async function run() {
     const explicit = await resolveTargetDevice({ platform: 'android', deviceId: 'android-1' })
     assert.strictEqual(explicit.id, 'android-1')
 
+    await assert.rejects(
+      () => resolveTargetDevice({ platform: 'android' }),
+      /Multiple matching devices found/,
+      'emulator + physical phone without deviceId/prefer/appId must fail fast'
+    )
+
     const preferredPhysical = await resolveTargetDevice({ platform: 'android', prefer: 'physical' })
     assert.strictEqual(preferredPhysical.id, 'android-2')
+
+    const preferredEmulator = await resolveTargetDevice({ platform: 'android', prefer: 'emulator' })
+    assert.strictEqual(preferredEmulator.id, 'android-1')
 
     const installedForApp = await resolveTargetDevice({ platform: 'android', appId: 'com.example.app' })
     assert.strictEqual(installedForApp.id, 'android-2')
@@ -61,7 +70,11 @@ async function run() {
       } }
     ] })
     assert.equal((await resolveTargetDevice({ platform: 'android', appId: 'com.example.app' })).id, 'installed')
-    assert.equal((await resolveTargetDevice({ platform: 'android', appId: 'com.other.app' })).id, 'unknown')
+    await assert.rejects(
+      () => resolveTargetDevice({ platform: 'android', appId: 'com.other.app' }),
+      /Multiple matching devices found/,
+      'non-disambiguating appId must not silently break ties by Android OS version'
+    )
     console.log('resolve-device tests passed')
   } finally {
     _resetDeviceListersForTests()

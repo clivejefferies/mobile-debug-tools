@@ -1,8 +1,8 @@
 import { XMLParser, XMLValidator } from "fast-xml-parser"
 import { GetUITreeResponse, UIElement } from "../../types.js"
-import { getAdbCmd, execAdb, getAndroidDeviceMetadata, getDeviceInfo, delay, getScreenResolution, traverseNode } from "../../utils/android/utils.js"
+import { getAdbCmd, execAdb, getObservedAndroidDeviceMetadata, getDeviceInfo, delay, getScreenResolution, traverseNode } from "../../utils/android/utils.js"
 import { deriveSnapshotMetadata } from "../snapshot-metadata.js"
-import { remainingBudget } from '../../utils/operation-budget.js'
+import { remainingBudget, rethrowBudgetExpired } from '../../utils/operation-budget.js'
 import { createObservationMeasurement } from '../performance-metrics.js'
 import { getAdbTimeout } from '../../utils/android/commands.js'
 
@@ -15,7 +15,7 @@ export async function collectGetUITree(deviceId?: string): Promise<GetUITreeResp
   const measurement = createObservationMeasurement('android')
   let metadata
   try {
-    metadata = await measurement.timed('metadata_ms', () => getAndroidDeviceMetadata("", deviceId))
+    metadata = await measurement.timed('metadata_ms', () => getObservedAndroidDeviceMetadata("", deviceId))
   } catch (error) {
     measurement.setOutcome('unavailable')
     measurement.finish()
@@ -24,13 +24,13 @@ export async function collectGetUITree(deviceId?: string): Promise<GetUITreeResp
   const deviceInfo = getDeviceInfo(deviceId || 'default', metadata)
 
   try {
-    // Get screen resolution first
-    const resolution = await measurement.timed('resolution_ms', () => getScreenResolution(deviceId));
+    // Overlap screen-resolution lookup with Attempt 1 of uiautomator dump
+    const resolutionPromise = measurement.timed('resolution_ms', () => getScreenResolution(deviceId))
+    const xmlContent = await readAndroidTree(deviceId, measurement, resolutionPromise)
+    const resolution = await resolutionPromise
     if (resolution.width === 0 && resolution.height === 0) {
       throw new Error("Failed to get screen resolution. Is the device connected and authorized?");
     }
-
-    const xmlContent = await readAndroidTree(deviceId, measurement)
     const parser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: "@_"
@@ -66,6 +66,7 @@ export async function collectGetUITree(deviceId?: string): Promise<GetUITreeResp
     measurement.finish()
     return response
   } catch (e) {
+    rethrowBudgetExpired(e)
     const errorMessage = `Failed to get UI tree. ADB Path: '${getAdbCmd()}'. Error: ${e instanceof Error ? e.message : String(e)}`;
     console.error(errorMessage);
     const snapshotMetadata = deriveSnapshotMetadata(`android:${deviceInfo.id}`, null, 'ui_tree')
@@ -82,7 +83,11 @@ export async function collectGetUITree(deviceId?: string): Promise<GetUITreeResp
   }
 }
 
-async function readAndroidTree(deviceId: string | undefined, measurement: ReturnType<typeof createObservationMeasurement>) {
+async function readAndroidTree(
+  deviceId: string | undefined,
+  measurement: ReturnType<typeof createObservationMeasurement>,
+  resolutionPromise: Promise<{ width: number; height: number }>
+) {
   // Retry Logic
   let xmlContent = '';
   let attempts = 0;
@@ -93,8 +98,12 @@ async function readAndroidTree(deviceId: string | undefined, measurement: Return
     attempts++;
     try {
       // The first read starts immediately so it remains fresh for in-place UI changes.
-      // Delay only a retry after a failed or invalid acquisition.
+      // Delay only a retry after a failed or invalid acquisition, once resolution is confirmed.
       if (attempts > 1) {
+        const res = await resolutionPromise
+        if (res.width === 0 && res.height === 0) {
+          throw new Error("Failed to get screen resolution. Is the device connected and authorized?")
+        }
         await measurement.timed('observation_wait_ms', () => delay(Math.min(remainingBudget(300 + (attempts * 100)), 300 + (attempts * 100))));
       }
       remainingBudget()
@@ -109,7 +118,8 @@ async function readAndroidTree(deviceId: string | undefined, measurement: Return
       })
       break
     } catch (e) {
-      if (e instanceof Error && e.message === 'ACTION_TIMEOUT') throw e
+      rethrowBudgetExpired(e)
+      if (e instanceof Error && e.message.startsWith('Failed to get screen resolution.')) throw e
       console.error(`Attempt ${attempts} failed: ${e}`);
     }
 

@@ -3,6 +3,7 @@ import type { ActionTargetResolved, ExpectElementVisibleResponse } from '../../t
 import type { DeviceTarget } from '../observation.js'
 import type { UIWaitInput, UIWaitResult } from '../waits/ui-wait-state.js'
 import { buildObservationTrace } from '../interaction-trace.js'
+import { currentResolvedDevice } from '../../utils/resolve-device.js'
 export interface VisibilityInput extends DeviceTarget { selector: UiSelector; element_id?: string; timeout_ms?: number; poll_interval_ms?: number }
 export type WaitUI = (input: UIWaitInput) => Promise<UIWaitResult | undefined>
 function visibleElement(element: ActionTargetResolved): ActionTargetResolved {
@@ -14,7 +15,8 @@ function visibleElement(element: ActionTargetResolved): ActionTargetResolved {
 }
 function visibleSuccess(input: VisibilityInput, result: UIWaitResult, element: ActionTargetResolved): ExpectElementVisibleResponse {
   const id = element.elementId ?? input.element_id ?? null
-  return { success: true, selector: input.selector, element_id: id, expected_condition: 'visible', element: visibleElement(element),
+  const device = result.device ?? currentResolvedDevice()
+  return { ...(device ? { device } : {}), success: true, selector: input.selector, element_id: id, expected_condition: 'visible', element: visibleElement(element),
     observed: { status: result.status, matched_count: typeof result.matched === 'number' ? result.matched : result.observed?.matched_count ?? null,
       condition_satisfied: true, selected_index: typeof element.index === 'number' ? element.index : null, last_matched_element: visibleElement(element) },
     reason: 'selector is visible', trace: buildObservationTrace({ actionType: 'expect_element_visible', stage: 'verify', success: true, attempts: 1,
@@ -23,7 +25,8 @@ function visibleSuccess(input: VisibilityInput, result: UIWaitResult, element: A
 function visibleFailure(input: VisibilityInput, result: UIWaitResult | undefined): ExpectElementVisibleResponse {
   const code = result?.error?.code === 'INTERNAL_ERROR' ? 'UNKNOWN' : 'TIMEOUT'
   const reason = result?.error?.message ?? 'selector is not visible'
-  return { success: false, selector: input.selector, element_id: input.element_id ?? null, expected_condition: 'visible',
+  const device = result?.device ?? currentResolvedDevice()
+  return { ...(device ? { device } : {}), success: false, selector: input.selector, element_id: input.element_id ?? null, expected_condition: 'visible',
     observed: failureObserved(result), reason, failure_code: code, retryable: code === 'TIMEOUT',
     trace: buildObservationTrace({ actionType: 'expect_element_visible', stage: 'verify', success: false, attempts: 1,
       metadata: { selector: input.selector, element_id: input.element_id ?? null, status: result?.status ?? null, reason } }) }

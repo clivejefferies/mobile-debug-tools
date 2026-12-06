@@ -1,7 +1,8 @@
 import { GetCurrentScreenResponse } from "../../types.js"
-import { execAdb, getAndroidDeviceMetadata, getDeviceInfo } from "../../utils/android/utils.js"
+import { execAdb, getObservedAndroidDeviceMetadata, getDeviceInfo } from "../../utils/android/utils.js"
+import { rethrowBudgetExpired } from '../../utils/operation-budget.js'
 export async function collectGetCurrentScreen(deviceId?: string): Promise<GetCurrentScreenResponse> {
-  const metadata = await getAndroidDeviceMetadata("", deviceId)
+  const metadata = await getObservedAndroidDeviceMetadata("", deviceId)
   const deviceInfo = getDeviceInfo(deviceId || 'default', metadata)
 
   try {
@@ -52,6 +53,7 @@ export async function collectGetCurrentScreen(deviceId?: string): Promise<GetCur
     }
 
   } catch (e) {
+    rethrowBudgetExpired(e)
     return {
       device: deviceInfo,
       package: "",

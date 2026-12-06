@@ -23,7 +23,7 @@ import type { PlatformArg, ScrollSelectorArg } from './handler-types.js'
 import { interactionControls, actionHandler } from './action-execution.js'
 
 export async function executeTap(args: ToolCallArgs) {
-  const platform = getStringArg(args, 'platform') as PlatformArg | undefined
+  const platform = (getStringArg(args, 'platform') as PlatformArg | undefined) ?? 'android'
   const x = requireNumberArg(args, 'x')
   const y = requireNumberArg(args, 'y')
   const deviceId = getStringArg(args, 'deviceId')
@@ -31,7 +31,7 @@ export async function executeTap(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.tapHandler({ platform, x, y, deviceId, timeoutMs: actionTimeoutMs }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint((res.device?.platform as PlatformArg | undefined) ?? platform, deviceId ?? res.device?.id)) : null
   const result = buildActionExecutionResult({
     actionType: 'tap',
     device: res.device,

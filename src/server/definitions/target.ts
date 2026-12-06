@@ -118,6 +118,7 @@ Verification Guidance:
 Failure Handling:
 - STALE_REFERENCE → re-resolve the element, then retry
 - ELEMENT_NOT_INTERACTABLE → wait or refine the target, then retry
+- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again
 - UNKNOWN → capture a snapshot and stop
 
 This tool reports execution success only. Verification must be done with a separate expect_* tool.`,

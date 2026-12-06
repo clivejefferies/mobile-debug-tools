@@ -12,6 +12,7 @@ import type {
 } from '../types.js'
 import { ToolsObserve } from '../observe/index.js'
 import { isConditionBlocked } from '../interact/conditional-action.js'
+import { isDispatchStarted, rethrowBudgetExpired } from '../utils/operation-budget.js'
 
 export const DEFAULT_MAX_RECOVERY_ATTEMPTS = 3
 export const DEFAULT_MAX_RETRY_DEPTH = 3
@@ -31,7 +32,8 @@ export async function captureActionFingerprint(platform?: 'android' | 'ios', dev
   try {
     const result = await ToolsObserve.getScreenFingerprintHandler({ platform, deviceId })
     return result?.fingerprint ?? null
-  } catch {
+  } catch (error) {
+    if (!isDispatchStarted()) rethrowBudgetExpired(error)
     return null
   }
 }
