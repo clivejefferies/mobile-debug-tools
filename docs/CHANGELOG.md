@@ -8,13 +8,16 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
-## [Unreleased]
+## [0.38.0]
+
+- Updated the agent plugin to `0.0.8`, pinned to MCP `0.38.0`.
 
 - Reject ambiguous multi-device Android calls (`Multiple matching devices found`)
-  when `deviceId` is omitted, scope `adb` `getprop`/install discovery to the
-  requested `deviceId` while preserving multi-device snapshot histories, reuse
-  resolved `DeviceInfo` metadata, overlap `wm size` with Attempt 1 of
-  `uiautomator dump`, and pin resolved devices across wait polls.
+  when `deviceId` is omitted and multiple candidates remain after filtering, scope
+  `adb` `getprop`/install discovery to the requested `deviceId` while preserving
+  multi-device snapshot histories, reuse resolved `DeviceInfo` metadata, overlap
+  `wm size` with Attempt 1 of `uiautomator dump`, and pin resolved devices across
+  wait polls.
 - Bound standalone `wait_for_ui`, `wait_for_ui_change`, and `expect_element_visible`
   acquisitions within `timeout_ms`, retain resolved `device` context, propagate
   `ACTION_TIMEOUT` across Android discovery/tree helpers, preserve delivered
