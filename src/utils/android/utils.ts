@@ -83,13 +83,23 @@ export async function listAndroidDevices(appId?: string, targetDeviceId?: string
   try {
     const devicesOutput = await execAdb(['devices', '-l'])
     const lines = devicesOutput.split('\n').map(l => l.trim()).filter(Boolean)
-    // Skip header if present (some adb versions include 'List of devices attached')
-    const deviceLines = lines.filter(l => !l.startsWith('List of devices')).map(l => l)
-    const serials = deviceLines.map(line => line.split(/\s+/)[0]).filter(Boolean)
+    // Skip header/daemon lines if present
+    const deviceLines = lines.filter(l => !l.startsWith('List of devices') && !l.startsWith('*'))
+    const parsed = deviceLines.map(line => {
+      const parts = line.split(/\s+/)
+      const serial = parts[0] || ''
+      const adbState = parts[1] || ''
+      const isEmulatorSerial = /^emulator-\d+$/.test(serial) || /\bproduct:sdk\b/i.test(line)
+      return { serial, adbState, isEmulatorSerial }
+    }).filter(entry => Boolean(entry.serial))
 
-    const infos = await Promise.all(serials.map(async (serial) => {
+    const infos = await Promise.all(parsed.map(async ({ serial, adbState, isEmulatorSerial }) => {
       if (targetDeviceId && serial !== targetDeviceId) {
-        return { platform: 'android', id: serial, osVersion: '', model: '', simulator: false } as DeviceInfo
+        return { platform: 'android', id: serial, state: adbState, osVersion: '', model: '', simulator: isEmulatorSerial } as DeviceInfo
+      }
+      if (adbState !== 'device') {
+        const check = await probeInstallation(getAdbCmd(), serial, appId, 'android-current-user', false)
+        return { platform: 'android', id: serial, state: adbState, osVersion: '', model: '', simulator: isEmulatorSerial, ...installationFields(check) } as DeviceInfo
       }
       try {
         const [osVersion, model, simOutput] = await Promise.all([
@@ -97,13 +107,13 @@ export async function listAndroidDevices(appId?: string, targetDeviceId?: string
           execAdb(['shell', 'getprop', 'ro.product.model'], serial).catch(e => { rethrowBudgetExpired(e); return '' }),
           execAdb(['shell', 'getprop', 'ro.kernel.qemu'], serial).catch(e => { rethrowBudgetExpired(e); return '0' })
         ])
-        const simulator = simOutput === '1'
-        const check = await probeInstallation(getAdbCmd(), serial, appId, 'android-current-user', deviceLines.find(line => line.split(/\s+/)[0] === serial)?.split(/\s+/)[1] === 'device')
-        return { platform: 'android', id: serial, osVersion, model, simulator, ...installationFields(check) } as DeviceInfo
+        const simulator = simOutput === '1' || isEmulatorSerial
+        const check = await probeInstallation(getAdbCmd(), serial, appId, 'android-current-user', true)
+        return { platform: 'android', id: serial, state: adbState, osVersion, model, simulator, ...installationFields(check) } as DeviceInfo
       } catch (e: unknown) {
         rethrowBudgetExpired(e)
         const check = await probeInstallation(getAdbCmd(), serial, appId, 'android-current-user', false)
-        return { platform: 'android', id: serial, osVersion: '', model: '', simulator: false, ...installationFields(check) } as DeviceInfo
+        return { platform: 'android', id: serial, state: adbState, osVersion: '', model: '', simulator: isEmulatorSerial, ...installationFields(check) } as DeviceInfo
       }
     }))
 

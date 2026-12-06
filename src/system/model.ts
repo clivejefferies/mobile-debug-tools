@@ -31,11 +31,18 @@ export interface CapabilityEntry {
   blockingFailure: DiagnosticFailure | null
 }
 
+export interface AvdInventory {
+  available: boolean
+  configured: string[]
+  runningSerials: string[]
+}
+
 export interface PlatformEntry {
   status: PlatformStatus
   tools: Record<string, ToolEntry>
   providers: Record<string, { available: boolean; selected: boolean; tool: string | null; probeRequired?: string }>
   capabilities: Record<string, CapabilityEntry>
   devices: Array<Record<string, unknown>>
+  avds?: AvdInventory
   failures: DiagnosticFailure[]
 }

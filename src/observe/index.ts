@@ -2,8 +2,8 @@ import type { GetUITreeResponse, StateDelta } from '../types.js'
 import { isAmbiguousDeviceError, resolveTargetDevice, withResolvedDevice } from '../utils/resolve-device.js'
 import { rethrowBudgetExpired } from '../utils/operation-budget.js'
 import { ReadinessTracker } from './readiness.js'
-import { AndroidObserve } from './android.js'
-import { iOSObserve } from './ios.js'
+import { AndroidObserve, shutdownAndroidLogStreams } from './android.js'
+import { iOSObserve, shutdownIOSLogStreams } from './ios.js'
 
 import { getLatestStateDelta, getStateDelta } from './snapshot-metadata.js'
 
@@ -103,7 +103,7 @@ export class ToolsObserve {
     const android = new AndroidObserve()
     const ios = new iOSObserve()
     const observe = platform === 'android' ? android : platform === 'ios' ? ios :
-      ios.getLogStreamDevice(sid) && !android.getLogStreamDevice(sid) ? ios : android
+      ios.hasLogStream(sid) && !android.hasLogStream(sid) ? ios : android
     const streamDevice = observe.getLogStreamDevice(sid)
     if (deviceId && streamDevice && streamDevice.id !== deviceId) throw new Error('LOG_STREAM_DEVICE_MISMATCH')
     return await observe.readLogStream(sid, limit ?? 100, since)
@@ -114,8 +114,12 @@ export class ToolsObserve {
     const android = new AndroidObserve()
     const ios = new iOSObserve()
     const observe = platform === 'android' ? android : platform === 'ios' ? ios :
-      ios.getLogStreamDevice(sid) && !android.getLogStreamDevice(sid) ? ios : android
+      ios.hasLogStream(sid) && !android.hasLogStream(sid) ? ios : android
     return await observe.stopLogStream(sid)
+  }
+
+  static async shutdownLogStreams() {
+    await Promise.allSettled([shutdownAndroidLogStreams(), shutdownIOSLogStreams()])
   }
 
   static async captureScreenshotHandler({ platform, deviceId }: { platform?: 'android' | 'ios', deviceId?: string }) {

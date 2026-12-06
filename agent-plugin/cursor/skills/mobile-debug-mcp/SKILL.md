@@ -255,6 +255,14 @@ Shallow locals do not expose spilled continuation fields, suspended coroutine
 inventories, parent/child identities or logical asynchronous stacks. Do not enable
 debug probes or add app instrumentation without a separately agreed design.
 
+## Recover safely after interruptions
+
+MCP server sessions and handles (`elementId`, `snapshot_session_id`, `interactionDiagnostics`, `debugSessionId`, `traceId`, and `log_stream` `sessionId`) live only in the owning server process; `mobile-debug-mcp` never boots, stops, or deletes emulators or AVDs. After any interruption or target disconnect:
+
+1. Call `get_system_status` and `list_devices` to distinguish online targets (`state: "device"`), `offline`/`unauthorized` targets, stopped emulators with retained AVDs (`android.avds.configured`), deleted AVDs, and non-`active` sessions (`stream_status`, `DEBUGGER_DISCONNECTED` / `DEBUGGER_NOT_FOUND`, `TRACE_NOT_FOUND`).
+2. Pin the intended `deviceId` explicitly before acting—if an emulator stopped while a physical phone remains connected, omitting `deviceId` would select the remaining online phone. Leave unrelated emulators, physical phones, and user-owned sessions untouched.
+3. Restart only missing owned resources externally if needed, then take a fresh observation (`get_ui_tree`, `capture_screenshot`, or `get_app_readiness`) and acquire fresh handles/sessions. Never automatically replay pre-interruption actions whose delivery outcome is unknown.
+
 ## Report evidence precisely
 
 State the device, actions taken, observed result, evidence source, and any

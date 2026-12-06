@@ -36,6 +36,7 @@ Notes:
 - Supply `appId` for an installation check. `appInstallation.status` is `installed`, `absent`, or `unknown`; unknown includes a reason and omits legacy `appInstalled`. Missing app context never means absent.
 - Checks identify device/app, scope, and completion time (`checkedAt: null` when no check ran). Android checks cover the current user; iOS covers booted simulators. Unavailable devices and failed checks remain unknown. Installation does not establish running or ready state.
 - When multiple devices are attached, pass `deviceId` to other tools to target a specific device.
+- Android entries include ADB connection `state` (`device`, `offline`, `unauthorized`). Non-online entries skip `getprop`/`pm path` probes, infer `simulator` from `emulator-*` serials, and are excluded from automatic target selection; after an interruption, inspect [Android interruption recovery](system.md#recovering-after-an-android-interruption) before acting so a stopped emulator never causes fallback onto an attached physical phone.
 
 ---
 

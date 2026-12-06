@@ -79,6 +79,9 @@ async function resolveDevice(opts: ResolveOptions): Promise<DeviceInfo> {
   if (deviceId) {
     const found = devices.find(d => d.id === deviceId)
     if (!found) throw new Error(`Device '${deviceId}' not found for platform ${platform}`)
+    if (platform === 'android' && found.state && found.state !== 'device') {
+      throw new Error(`Device '${deviceId}' is ${found.state} for platform ${platform}`)
+    }
     return found
   }
 
@@ -87,9 +90,15 @@ async function resolveDevice(opts: ResolveOptions): Promise<DeviceInfo> {
 
 function selectDevice(devices: DeviceInfo[], platform: string, appId?: string, prefer?: ResolveOptions['prefer']): DeviceInfo {
   let candidates = devices.slice()
+  const nonOnline = platform === 'android' ? candidates.filter(d => d.state && d.state !== 'device') : []
+  if (platform === 'android') candidates = candidates.filter(d => !d.state || d.state === 'device')
 
   if (prefer === "physical") candidates = candidates.filter(d => !d.simulator)
   if (prefer === "emulator") candidates = candidates.filter(d => d.simulator)
+
+  if (candidates.length === 0 && nonOnline.length > 0) {
+    throw new Error(`No online Android devices available (${nonOnline.map(d => `${d.id}: ${d.state}`).join(', ')})`)
+  }
 
   if (appId) {
     const installed = candidates.filter(d => d.appInstallation ? d.appInstallation.status === 'installed' && d.appInstallation.appId === appId && d.appInstallation.deviceId === d.id : d.appInstalled === true)

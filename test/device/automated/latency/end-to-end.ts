@@ -24,6 +24,7 @@ const cleanup: { server?: boolean; fixture?: boolean; removed_install?: boolean 
 let metadata: ReturnType<typeof environment> | undefined
 let interrupted = false
 let fatal: string | undefined
+let cleanupError: string | undefined
 let fixtureExisted = false
 let installAttempted = false
 let sourceStable: boolean | undefined
@@ -45,7 +46,7 @@ function save() {
     planned_cases: cases, unrun_attempts: rounds * cases.length - attempts.length,
     outcome: fatal || interrupted || attempts.some(value => !value.success) || cleanup.server === false || cleanup.fixture === false ? 'fail' : cleanup.server && cleanup.fixture ? 'pass' : 'pending',
     invocation: `LATENCY_DEVICE_ID=[emulator] MCP_ADB_TIMEOUT=${process.env.MCP_ADB_TIMEOUT ?? '20000'} npx tsx test/device/automated/latency/end-to-end.ts${smoke ? ' --smoke' : ''}`,
-    metadata, phases, fatal, cleanup, summaries, observation_overhead: observationOverhead(attempts), attempts }
+    metadata, phases, fatal, ...(cleanupError ? { cleanup_error: cleanupError } : {}), cleanup, summaries, observation_overhead: observationOverhead(attempts), attempts }
   writeFileSync(`${root}/${reportName}.json`, JSON.stringify(report, null, 2) + '\n')
   const rows = Object.entries(summaries).map(([name, value]) => `| ${name} | ${value.total_ms?.count ?? 0}/${value.attempts} | ${value.total_ms?.p50.toFixed(1) ?? 'n/a'} | ${value.total_ms?.p95.toFixed(1) ?? 'n/a'} | ${value.failures} | ${value.warmup_failures} |`)
   writeFileSync(`${root}/${reportName}.md`, `# End-to-end latency ${smoke ? 'smoke (not performance evidence)' : 'baseline'}\n\nStatus: ${report.status}. Build: ${metadata?.build_sha256 ?? 'unavailable'}.\n\n| Case | Successful/measured | p50 ms | p95 ms | Failures | Warm-up failures |\n| --- | ---: | ---: | ---: | ---: | ---: |\n${rows.join('\n')}\n\nSee ${reportName}.json for exact source/build hashes, environment, phase durations, attempt order, inclusive components and failure records. Percentiles use the successful measured count shown for each case. With 1–19 successful samples, nearest-rank p95 is the sample maximum. Zero successful samples yield no percentiles. Failed attempts are excluded from percentiles, retained in raw data, and fail the run.\n\nIntervals can overlap; component sums are not an additive latency budget. Client-minus-handler includes scheduling, transport and uninstrumented work. Handler residual excludes the union of recorded spans. Tree acquisition/parse/retry events are separate nested diagnostics. Application work inside requests remains included. Startup, fixture builds/resets and external validation are excluded from steady-state round trips. SDK wire serialization is not isolated.\n`)
@@ -137,7 +138,10 @@ async function main() {
       cleanup.fixture = true
     } catch { cleanup.fixture = false }
     if (!cleanup.server || !cleanup.fixture || interrupted || attempts.some(value => !value.success)) process.exitCode = 1
-    if (!cleanup.server || !cleanup.fixture) fatal = 'CLEANUP_FAILED'
+    if (!cleanup.server || !cleanup.fixture) {
+      cleanupError = 'CLEANUP_FAILED'
+      fatal ??= 'CLEANUP_FAILED'
+    }
     if (metadata) {
       sourceStable = metadata.source_sha256 === treeHash('src') && metadata.build_sha256 === treeHash('dist') && metadata.harness_sha256 === treeHash('test/device/automated/latency')
       if (!sourceStable) { fatal = 'MEASURED_SOURCE_CHANGED'; process.exitCode = 1 }

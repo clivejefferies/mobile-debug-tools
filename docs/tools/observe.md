@@ -247,13 +247,17 @@ Pass the same session ID to `read_log_stream` and, when finished,
 Use distinct session IDs across platforms: when an ID exists only on iOS, read
 and stop select iOS; otherwise they select Android. Reads retain the stream's device scope.
 `read_log_stream` also accepts the optional [action reference](correlated-evidence.md)
-for evidence correlation. A read returns accumulated entries and any available
-crash summary; reading does not itself stop the background stream.
+for evidence correlation. Starting a stream truncates any prior temp file for that
+`sessionId`; server shutdown terminates active stream subprocesses and removes
+owned temp files. A read returns accumulated entries, `stream_status`
+(`active`, `stopped`, `exited`, `untracked`, or `not_found`), `device` when
+tracked, and any available crash summary; reading does not itself stop the
+background stream. `stop_log_stream` returns `{ success: true, stopped, stream_status }`.
 
 Example read response (selected fields):
 
 ```json
-{ "entries": [ { "timestamp": "2026-03-20T12:00:00Z", "level": "ERROR", "tag": "AppTag", "pid": 1234, "message": "FATAL EXCEPTION" } ], "crash_summary": { "crash_detected": true } }
+{ "device": { "platform": "android", "id": "emulator-5554" }, "stream_status": "active", "entries": [ { "timestamp": "2026-03-20T12:00:00Z", "level": "ERROR", "tag": "AppTag", "pid": 1234, "message": "FATAL EXCEPTION" } ], "crash_summary": { "crash_detected": true } }
 ```
 
 ## App readiness

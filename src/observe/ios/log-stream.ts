@@ -1,103 +1,135 @@
-import type { StreamLogEntry } from '../logs/model.js'
+import type { LogStreamStatus, StreamLogEntry } from '../logs/model.js'
 import { captureEvidence } from '../evidence.js'
 import { spawn } from "child_process"
 import { getXcrunCmd } from "../../utils/ios/utils.js"
 import { createWriteStream, promises as fsPromises } from 'fs'
 import path from 'path'
 import { parseLogLine } from '../../utils/android/utils.js'
-import { iosActiveLogStreams } from './context.js'
-export async function startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; error?: string }> {
+import { iosActiveLogStreams, iosEndedLogStreams, recordEndedIOSLogStream, type IOSActiveLogStreamEntry } from './context.js'
+
+async function terminateIOSStreamProcess(entry: IOSActiveLogStreamEntry) {
+  entry.stopping = true
+  try { entry.proc.kill('SIGTERM') } catch { /* ignore */ }
+  if (entry.closed) {
+    const settled = await Promise.race([entry.closed.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 500))])
+    if (!settled) {
+      try { entry.proc.kill('SIGKILL') } catch { /* ignore */ }
+      await Promise.race([entry.closed, new Promise<void>(resolve => setTimeout(resolve, 500))])
+    }
+  }
+  try { entry.stream?.end() } catch { /* ignore */ }
+}
+
+export async function startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; stream_status?: 'active'; error?: string }> {
   try {
     const simple = bundleId.split('.').pop() || bundleId
     const predicate = `process == "${simple}" or process == "${bundleId}" or subsystem contains "${bundleId}"`
 
-    if (iosActiveLogStreams.has(sessionId)) {
-      try { iosActiveLogStreams.get(sessionId)!.proc.kill() } catch { }
+    const existing = iosActiveLogStreams.get(sessionId)
+    if (existing) {
+      await terminateIOSStreamProcess(existing)
       iosActiveLogStreams.delete(sessionId)
     }
+    iosEndedLogStreams.delete(sessionId)
 
     const args = ['simctl', 'spawn', deviceId, 'log', 'stream', '--style', 'syslog', '--predicate', predicate]
     const proc = spawn(getXcrunCmd(), args)
 
     const tmpDir = process.env.TMPDIR || '/tmp'
     const file = path.join(tmpDir, `mobile-debug-ios-log-${sessionId}.ndjson`)
-    const stream = createWriteStream(file, { flags: 'a' })
+    const stream = createWriteStream(file, { flags: 'w' })
+    const device = { platform: 'ios' as const, id: deviceId ?? '' }
+    const entry: IOSActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
 
     proc.stdout.on('data', (chunk) => {
-      const text = chunk.toString()
-      const lines = text.split(/\r?\n/).filter(Boolean)
-      for (const l of lines) {
-        const entry = parseLogLine(l)
-        stream.write(JSON.stringify(entry) + '\n')
-      }
+      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+      for (const l of lines) stream.write(JSON.stringify(parseLogLine(l)) + '\n')
     })
 
     proc.stderr.on('data', (chunk) => {
-      const text = chunk.toString()
-      const lines = text.split(/\r?\n/).filter(Boolean)
-      for (const l of lines) {
-        const entry = { timestamp: '', level: 'E', tag: 'xcrun', message: l }
-        stream.write(JSON.stringify(entry) + '\n')
-      }
+      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+      for (const l of lines) stream.write(JSON.stringify({ timestamp: '', level: 'E', tag: 'xcrun', message: l }) + '\n')
     })
 
-    proc.on('close', () => {
-      stream.end()
-      if (iosActiveLogStreams.get(sessionId)?.proc === proc) iosActiveLogStreams.delete(sessionId)
+    entry.closed = new Promise<void>(resolve => {
+      proc.once('close', () => {
+        stream.end()
+        if (iosActiveLogStreams.get(sessionId)?.proc === proc) {
+          iosActiveLogStreams.delete(sessionId)
+          recordEndedIOSLogStream(sessionId, { status: entry.stopping ? 'stopped' : 'exited', file, device })
+        }
+        resolve()
+      })
+      proc.once('error', () => resolve())
     })
 
-    iosActiveLogStreams.set(sessionId, { proc, file, device: { platform: 'ios', id: deviceId ?? '' } })
-    return { success: true, stream_started: true }
+    iosActiveLogStreams.set(sessionId, entry)
+    return { success: true, stream_started: true, stream_status: 'active' }
   } catch {
     return { success: false, error: 'log_stream_start_failed' }
   }
 }
 
-export async function stopLogStream(sessionId: string = 'default'): Promise<{ success: boolean }> {
+export async function stopLogStream(sessionId: string = 'default'): Promise<{ success: boolean; stopped: boolean; stream_status: 'stopped' | 'not_found' }> {
   const entry = iosActiveLogStreams.get(sessionId)
-  if (!entry) return { success: true }
-  try { entry.proc.kill() } catch { }
+  if (!entry) {
+    const ended = iosEndedLogStreams.get(sessionId)
+    return { success: true, stopped: false, stream_status: ended ? 'stopped' : 'not_found' }
+  }
+  await terminateIOSStreamProcess(entry)
   iosActiveLogStreams.delete(sessionId)
-  return { success: true }
+  recordEndedIOSLogStream(sessionId, { status: 'stopped', file: entry.file, device: entry.device })
+  return { success: true, stopped: true, stream_status: 'stopped' }
 }
 
-export async function readLogStream(sessionId: string = 'default', limit: number = 100, since?: string): Promise<{ entries: StreamLogEntry[], crash_summary?: { crash_detected: boolean, exception?: string, sample?: string } }> {
-  return captureEvidence('logs', iosActiveLogStreams.get(sessionId)?.device ?? null, () => collectReadLogStream(sessionId, limit, since))
+export async function shutdownIOSLogStreams() {
+  const files = new Set<string>()
+  const active = [...iosActiveLogStreams.entries()]
+  iosActiveLogStreams.clear()
+  for (const [, entry] of active) {
+    files.add(entry.file)
+    await terminateIOSStreamProcess(entry)
+  }
+  for (const [, ended] of iosEndedLogStreams) files.add(ended.file)
+  iosEndedLogStreams.clear()
+  await Promise.all([...files].map(file => fsPromises.unlink(file).catch(() => undefined)))
 }
 
-export async function collectReadLogStream(sessionId: string = 'default', limit: number = 100, since?: string): Promise<{ entries: StreamLogEntry[], crash_summary?: { crash_detected: boolean, exception?: string, sample?: string } }> {
-  const entry = iosActiveLogStreams.get(sessionId)
-  if (!entry) return { entries: [] }
+export async function readLogStream(sessionId: string = 'default', limit: number = 100, since?: string) {
+  const device = iosActiveLogStreams.get(sessionId)?.device ?? iosEndedLogStreams.get(sessionId)?.device ?? null
+  return captureEvidence('logs', device, () => collectReadLogStream(sessionId, limit, since))
+}
+
+function parseSinceMillis(since?: string): number | null {
+  if (!since) return null
+  if (/^\d+$/.test(since)) return Number(since)
+  const parsed = new Date(since)
+  return isNaN(parsed.getTime()) ? null : parsed.getTime()
+}
+
+export async function collectReadLogStream(sessionId: string = 'default', limit: number = 100, since?: string): Promise<{ entries: StreamLogEntry[], stream_status: LogStreamStatus, device?: { platform: 'android' | 'ios'; id: string }, crash_summary?: { crash_detected: boolean, exception?: string, sample?: string } }> {
+  const active = iosActiveLogStreams.get(sessionId)
+  const ended = iosEndedLogStreams.get(sessionId)
+  if (!active && !ended) return { entries: [], stream_status: 'not_found' }
+  const file = active?.file ?? ended!.file
+  const device = active?.device ?? ended?.device
+  const stream_status: LogStreamStatus = active ? 'active' : ended!.status
+  const base = { ...(device ? { device } : {}), stream_status }
+
   try {
-    const data = await fsPromises.readFile(entry.file, 'utf8').catch(() => '')
-    if (!data) return { entries: [], crash_summary: { crash_detected: false } }
-    const lines = data.split(/\r?\n/).filter(Boolean)
-    const parsed = lines.map(l => {
-      try {
-        return JSON.parse(l) as StreamLogEntry
-      } catch {
-        return { message: l, _iso: null, crash: false }
-      }
+    const data = await fsPromises.readFile(file, 'utf8').catch(() => '')
+    if (!data) return { ...base, entries: [], crash_summary: { crash_detected: false } }
+    const parsed = data.split(/\r?\n/).filter(Boolean).map(line => {
+      try { return JSON.parse(line) as StreamLogEntry }
+      catch { return { message: line, _iso: null, crash: false } }
     })
-
-    let filtered = parsed
-    if (since) {
-      let sinceMs: number | null = null
-      if (/^\d+$/.test(since)) sinceMs = Number(since)
-      else {
-        const sDate = new Date(since)
-        if (!isNaN(sDate.getTime())) sinceMs = sDate.getTime()
-      }
-      if (sinceMs !== null) {
-        filtered = parsed.filter(p => p._iso && (new Date(p._iso).getTime() >= sinceMs))
-      }
-    }
-
+    const sinceMs = parseSinceMillis(since)
+    const filtered = sinceMs !== null ? parsed.filter(p => p._iso && (new Date(p._iso).getTime() >= sinceMs)) : parsed
     const entries = filtered.slice(-Math.max(0, limit))
     const crashEntry = entries.find(e => e.crash)
     const crash_summary = crashEntry ? { crash_detected: true, exception: crashEntry.exception, sample: crashEntry.message } : { crash_detected: false }
-    return { entries, crash_summary }
+    return { ...base, entries, crash_summary }
   } catch {
-    return { entries: [], crash_summary: { crash_detected: false } }
+    return { ...base, entries: [], crash_summary: { crash_detected: false } }
   }
 }
