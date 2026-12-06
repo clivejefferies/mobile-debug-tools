@@ -167,7 +167,7 @@ Update `Failure Handling` / `Verification Guidance` in
    `probeInstallation` **only** on `serial === targetDeviceId`.
 3. **Resolved metadata reuse, parallel `wm size`, and wait-poll pinning**:
    - `ToolsObserve` handlers wrap adapter calls in `withResolvedDevice(resolved, ...)`,
-     and `getAndroidDeviceMetadata` returns `currentResolvedDevice()` without
+     and `getObservedAndroidDeviceMetadata` returns `activeDeviceContext()` without
      spawning `getprop` subprocesses when an Android `DeviceInfo` with populated
      `osVersion` or `model` is already bound for that target.
    - `collectGetUITree` starts `wm size` concurrently with Attempt 1 of
@@ -225,9 +225,10 @@ Update `Failure Handling` / `Verification Guidance` in
    `wait_for_ui_change`, and never satisfy `not_exists`.
 2. **Bounded wait budgets**: Standalone `wait_for_ui`, `wait_for_ui_change`, and
    `expect_element_visible` calls with `timeout_ms` bound device resolution and
-   in-flight `uiautomator dump` subprocesses without leaking `uiautomator` processes,
-   while preserving enclosing `run_journey` / `tap_element` `ACTION_TIMEOUT`
-   propagation and multi-attempt `retry` budgets.
+   terminate/await timed-out local `adb` child subprocesses without leaking host
+   `adb` processes, while preserving enclosing `run_journey` / `tap_element`
+   `ACTION_TIMEOUT` propagation, zero-timeout single-acquisition journey assertions,
+   and multi-attempt `retry` budgets.
 3. **Clear timeout vs mismatch outcomes**: `wait_for_ui` distinguishes unavailable
    or unsettled/unstabilized observations (`TIMEOUT`) from settled or observed
    predicate mismatches (`ELEMENT_NOT_FOUND`), never pairing `ELEMENT_NOT_FOUND`
@@ -245,10 +246,13 @@ Update `Failure Handling` / `Verification Guidance` in
 6. **Safe retry guidance and emulator verification**: Tool definitions, docs, and
    synced skills never advise re-dispatching an action when `dispatch_started: true`;
    `npm run verify` passes, and disposable `emulator-5554` verification covers
-   delayed arrival, settled mismatch, active-transition timeout + subprocess
-   cleanup, and pre/post-dispatch `full` verification timeouts.
+   delayed arrival, settled mismatch, active-transition timeout with local `adb`
+   child termination and clean post-transition recovery (no lingering device-side
+   `uiautomator` processes after the transition settles), and pre/post-dispatch
+   `full` verification timeouts.
 7. **Multi-device safety and explicit-target ADB isolation (2026-12-06 revision)**:
-   Omitting `deviceId` when multiple Android devices are attached fails fast with
+   Omitting `deviceId` when multiple Android candidate devices remain after
+   filtering (`prefer` or uniquely-installed `appId`) fails fast with
    `"Multiple matching devices found"` without dispatching to the physical phone;
    passing `deviceId: "emulator-5554"` probes zero `getprop` commands on other
    connected Android devices, preserves multi-device snapshot histories, overlaps

@@ -2,13 +2,13 @@ import { systemClock } from '../../runtime/clock.js'
 import { benchmarkStage } from '../../utils/benchmark-metrics.js'
 import type { DeviceInfo } from '../../types.js'
 import type { UiTree } from '../observation.js'
-import { hasFiniteBudget, isBudgetExpired, isParentBudgetExpired, remainingBudget, runWithBudget } from '../../utils/operation-budget.js'
-import { withResolvedDevice } from '../../utils/resolve-device.js'
+import { hasExpiredOperationBudget, hasExpiredWaitHandlerBudget, hasFiniteBudget, isBudgetExpired, isBudgetNodeExpired, remainingBudget, runWithBudget, type OperationBudget } from '../../utils/operation-budget.js'
+import { isAmbiguousDeviceError, withResolvedDevice } from '../../utils/resolve-device.js'
 import { checkDebuggerGuard } from '../../debugger/guard.js'
 import { observeReadinessWait, observeReadinessDeviceWait, isDeviceUnavailable } from '../../observe/readiness.js'
 import { readinessDelay } from '../../observe/readiness-service.js'
 import { matchingElements, evaluateCondition } from './ui-wait-condition.js'
-import { createUIWait, validateUIWait, waitDevice, waitObserved, waitFailure, timeoutFailure,
+import { createUIWait, normalizeWaitAttempts, validateUIWait, waitDevice, waitObserved, waitFailure, timeoutFailure,
   type UIWaitInput, type UIWaitDependencies, type UIWaitState, type UIWaitResult } from './ui-wait-state.js'
 
 async function delay(s: UIWaitState, ms: number) {
@@ -41,6 +41,7 @@ function inspectObservation(s: UIWaitState, tree: UiTree, deps: UIWaitDependenci
 function pollError(s: UIWaitState, error: unknown) {
   s.stable = 0
   checkDebuggerGuard()
+  if (!s.device && isAmbiguousDeviceError(error)) throw error
   if (isBudgetExpired(error) || (error instanceof Error && error.message === 'ACTION_TIMEOUT')) {
     throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
   }
@@ -58,6 +59,7 @@ async function poll(s: UIWaitState, deps: UIWaitDependencies): Promise<UIWaitRes
     const tree = pinned
       ? await withResolvedDevice(pinned, () => deps.observe({ platform: pinned.platform as 'android' | 'ios', deviceId: pinned.id }))
       : await deps.observe({ platform: a.platform, deviceId: a.deviceId })
+    if (tree?.device) s.device = tree.device as DeviceInfo
     observeReadinessWait(tree, started)
     if (a.resolveTapTarget && tree?.error && /ACTION_TIMEOUT|timed out/i.test(String(tree.error))) throw new Error('ACTION_TIMEOUT')
     if (tree?.error) throw new Error(String(tree.error))
@@ -65,29 +67,36 @@ async function poll(s: UIWaitState, deps: UIWaitDependencies): Promise<UIWaitRes
   } catch (error) { pollError(s, error) }
   return null
 }
+function attemptBudgetExpired(error: unknown, attemptBudget?: OperationBudget) {
+  return isBudgetExpired(error) && !hasExpiredOperationBudget() && (isBudgetNodeExpired(attemptBudget) || hasExpiredWaitHandlerBudget())
+}
 async function runSingleAttempt(s: UIWaitState, deps: UIWaitDependencies, interval: number): Promise<UIWaitResult | null> {
-  const a = s.args, deadline = s.clock.now() + (a.timeout_ms || 0)
+  const a = s.args, rawTimeout = a.timeout_ms ?? 0, deadline = s.clock.now() + rawTimeout
   const loop = async () => {
     while (s.clock.now() <= deadline || (a.singleAttempt && s.polls === 0)) {
       const result = await poll(s, deps)
-      if (result) return result
+      if (result) {
+        if (!a.singleAttempt && s.clock.now() > deadline) break
+        return result
+      }
       if (a.singleAttempt) break
       await delay(s, interval || 50)
     }
     return null
   }
-  if (!(s.clock === systemClock && !s.tracker && hasFiniteBudget())) return loop()
-  const attemptMs = Math.max(1, a.timeout_ms || 0), ownDeadline = performance.now() + attemptMs
-  try { return await runWithBudget(attemptMs, loop) }
+  if (!(s.clock === systemClock && !s.tracker && hasFiniteBudget()) || (rawTimeout <= 0 && a.singleObservation && a.singleAttempt)) return loop()
+  const attemptMs = Math.max(1, rawTimeout)
+  let attemptBudget: OperationBudget | undefined
+  try { return await runWithBudget(attemptMs, budget => { attemptBudget = budget; return loop() }, 'wait_attempt') }
   catch (error) {
-    if (!isBudgetExpired(error) || isParentBudgetExpired() || Math.floor(ownDeadline - performance.now()) > 0) throw error
+    if (!attemptBudgetExpired(error, attemptBudget)) throw error
     return null
   }
 }
 async function runAttempts(s: UIWaitState, deps: UIWaitDependencies): Promise<UIWaitResult | undefined> {
   const a = s.args
   const interval = Math.max(50, Math.min(a.poll_interval_ms || 300, 2000))
-  const maximum = a.retry && a.retry.max_attempts ? Math.max(1, a.retry.max_attempts) : 1
+  const maximum = normalizeWaitAttempts(a.retry?.max_attempts)
   const backoff = a.retry && a.retry.backoff_ms ? Math.max(0, a.retry.backoff_ms) : 0
   while (s.attempts < maximum) {
     s.attempts++
@@ -97,16 +106,23 @@ async function runAttempts(s: UIWaitState, deps: UIWaitDependencies): Promise<UI
     return timeoutFailure(s)
   }
 }
+function actionTimeoutError(error: unknown) {
+  return error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
+}
+function handleWaitCatch(state: UIWaitState, error: unknown): UIWaitResult {
+  checkDebuggerGuard()
+  if (!state.device && isAmbiguousDeviceError(error)) throw error
+  if (state.tracker && isDeviceUnavailable(error)) throw error
+  if (isBudgetExpired(error)) {
+    if (!hasExpiredOperationBudget() && (state.tracker || hasExpiredWaitHandlerBudget())) return timeoutFailure(state)
+    throw actionTimeoutError(error)
+  }
+  return waitFailure(state, 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error), waitObserved(state, false))
+}
 export async function waitForUI(input: UIWaitInput, deps: UIWaitDependencies) {
   const state = createUIWait(input, deps.clock)
   const invalid = validateUIWait(state)
   if (invalid) return invalid
   try { return await runAttempts(state, deps) }
-  catch (error) {
-    checkDebuggerGuard()
-    if (!state.tracker && isBudgetExpired(error)) throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
-    if (state.tracker && isDeviceUnavailable(error)) throw error
-    if (state.tracker && isBudgetExpired(error)) return timeoutFailure(state)
-    return waitFailure(state, 'INTERNAL_ERROR', error instanceof Error ? error.message : String(error), waitObserved(state, false))
-  }
+  catch (error) { return handleWaitCatch(state, error) }
 }

@@ -5,8 +5,8 @@ import { measure } from './timing.js'
 import { DeviceInfo } from "../types.js"
 import { listAndroidDevices } from "./android/utils.js"
 import { listIOSDevices } from "./ios/utils.js"
-import { activeDeviceContext, currentResolvedDevice, recordCapturedDevice, runWithDeviceContext, withCapturedDevice } from './device-context.js'
-export { currentResolvedDevice, withCapturedDevice }
+import { activeDeviceContext, currentResolvedDevice, isAmbiguousDeviceError, recordCapturedDevice, runWithDeviceContext, withCapturedDevice } from './device-context.js'
+export { currentResolvedDevice, isAmbiguousDeviceError, withCapturedDevice }
 
 export interface ResolveOptions {
   platform: "android" | "ios"

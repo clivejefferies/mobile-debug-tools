@@ -31,7 +31,7 @@ export async function executeTap(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.tapHandler({ platform, x, y, deviceId, timeoutMs: actionTimeoutMs }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint((res.device?.platform as PlatformArg | undefined) ?? platform, deviceId ?? res.device?.id)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint((res.device?.platform as PlatformArg | undefined) ?? platform, deviceId ?? res.device?.id, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'tap',
     device: res.device,
@@ -82,7 +82,7 @@ export async function executeSwipe(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.swipeHandler({ platform, x1, y1, x2, y2, duration, deviceId, timeoutMs: actionTimeoutMs }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'swipe',
     device: res.device,
@@ -107,7 +107,7 @@ export async function executeScrollToElement(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.scrollToElementHandler({ platform, selector, direction, maxScrolls, scrollAmount, deviceId }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'scroll_to_element',
     sourceModule: 'server',
@@ -136,7 +136,7 @@ export async function executeTypeText(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint('android', deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.typeTextHandler({ text, deviceId, timeoutMs: actionTimeoutMs }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint('android', deviceId)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint('android', deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'type_text',
     sourceModule: 'server',
@@ -155,7 +155,7 @@ export async function executePressBack(args: ToolCallArgs) {
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint('android', deviceId)) : null
   notifyActionStart()
   const res = await measure('dispatch_ms', () => ToolsInteract.pressBackHandler({ deviceId, timeoutMs: actionTimeoutMs }))
-  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint('android', deviceId)) : null
+  const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint('android', deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'press_back',
     sourceModule: 'server',

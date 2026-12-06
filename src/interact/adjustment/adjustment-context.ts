@@ -16,7 +16,7 @@ export interface ControlWait { status?: string; element?: { elementId?: string |
 export interface AdjustmentDependencies {
   clock?: Clock
   observe(platform: 'android' | 'ios', deviceId?: string): Promise<ControlTree>
-  fingerprint(platform: 'android' | 'ios', deviceId?: string): Promise<string | null>
+  fingerprint(platform: 'android' | 'ios', deviceId?: string, phase?: 'before' | 'after'): Promise<string | null>
   getHandle(id: string): ResolvedUiElementContext | undefined
   currentHandle(elements: UiElement[], platform: 'android' | 'ios', deviceId: string | undefined, handle: ResolvedUiElementContext): { el: UiElement; index: number } | null
   target(platform: 'android' | 'ios', deviceId: string | undefined, match: Match): ActionTargetResolved
@@ -49,7 +49,7 @@ export async function createAdjustment(input: AdjustmentInput, deps: AdjustmentD
   const tolerance = typeof input.tolerance === 'number' && Number.isFinite(input.tolerance) ? Math.max(0, input.tolerance) : null
   const limit = input.maxAttempts == null ? 5 : Math.max(1, Math.floor(Number(input.maxAttempts) || 1))
   const stored = input.element_id ? deps.getHandle(input.element_id) ?? null : null
-  const before = await deps.fingerprint(platform, input.deviceId)
+  const before = await deps.fingerprint(platform, input.deviceId, 'before')
   return { clock: deps.clock ?? systemClock, input: { ...input, property: input.property === undefined ? 'value' : input.property }, platform, deviceId: input.deviceId, stored,
     selector: input.selector ?? (input.element_id ? { elementId: input.element_id } : null), tolerance, limit, before,
     fallback: null, trace: [], sequence: 0, observed: null, mode: 'gesture', target: null,
@@ -74,7 +74,7 @@ export function failAdjustment(s: AdjustmentState, code: ActionFailureCode, reas
 }
 export async function succeedAdjustment(s: AdjustmentState, p: Iteration, deps: AdjustmentDependencies,
   reason = 'control converged to target value', mode = s.mode, device = p.actionDevice ?? s.device) {
-  const after = await deps.fingerprint(s.platform, s.deviceId)
+  const after = await deps.fingerprint(s.platform, s.deviceId, 'after')
   return completeAdjustment({ actionType: 'adjust_control', sourceModule: 'interact', device,
     selector: s.selector, resolved: s.target, success: true, uiFingerprintBefore: s.before, uiFingerprintAfter: after,
     traceSteps: s.trace, details: { target_value: p.normalizedTargetValue, tolerance: p.effectiveTolerance,

@@ -26,6 +26,8 @@ export async function collectGetUITree(deviceId?: string): Promise<GetUITreeResp
   try {
     // Overlap screen-resolution lookup with Attempt 1 of uiautomator dump
     const resolutionPromise = measurement.timed('resolution_ms', () => getScreenResolution(deviceId))
+    // Observe early rejection if readAndroidTree rejects or settles first; await below still surfaces any error.
+    resolutionPromise.catch(() => undefined)
     const xmlContent = await readAndroidTree(deviceId, measurement, resolutionPromise)
     const resolution = await resolutionPromise
     if (resolution.width === 0 && resolution.height === 0) {

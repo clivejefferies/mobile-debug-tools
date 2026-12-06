@@ -94,13 +94,13 @@ export class ToolsInteract {
     ToolsInteract._resolvedUiElements.remember(elementId, context)
   }
 
-  private static async _captureFingerprint(platform: 'android' | 'ios', deviceId?: string): Promise<string | null> {
+  private static async _captureFingerprint(platform: 'android' | 'ios', deviceId?: string, phase: 'before' | 'after' = 'before'): Promise<string | null> {
     if (isConditionBlocked()) return null
     try {
       const fingerprint = await ToolsObserve.getScreenFingerprintHandler({ platform, deviceId }) as ScreenFingerprintResponse | null
       return fingerprint?.fingerprint ?? null
     } catch (error) {
-      if (!isDispatchStarted()) rethrowBudgetExpired(error)
+      if (phase === 'before' && !isDispatchStarted()) rethrowBudgetExpired(error)
       return null
     }
   }
@@ -178,7 +178,7 @@ export class ToolsInteract {
       return ToolsInteract._actionFailure(actionType, selector, null, 'STALE_REFERENCE', true, null)
     }
 
-    const fingerprintBefore = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId) : null
+    const fingerprintBefore = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId, 'before') : null
 
     const tree = freshTree ?? await ToolsObserve.getUITreeHandler({ platform: resolved.platform, deviceId: resolved.deviceId })
     const tap = resolveTap(tree, resolved, {
@@ -191,11 +191,11 @@ export class ToolsInteract {
     const tapResult = await ToolsInteract.tapHandler({ platform: resolved.platform, x, y, deviceId: resolved.deviceId, timeoutMs })
 
     if (!tapResult.success) {
-      const fingerprintAfterFailure = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId) : null
+      const fingerprintAfterFailure = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId, 'after') : null
       return { ...ToolsInteract._actionFailure(actionType, selector, resolvedTarget, 'UNKNOWN', false, fingerprintBefore, fingerprintAfterFailure), error: tapResult.error }
     }
 
-    const fingerprintAfter = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId) : null
+    const fingerprintAfter = verificationMode === 'full' ? await ToolsInteract._captureFingerprint(resolved.platform, resolved.deviceId, 'after') : null
     return buildActionExecutionResult({
       actionType,
       device: tree?.device,
@@ -211,7 +211,7 @@ export class ToolsInteract {
   static async adjustControlHandler(input: AdjustmentInput): Promise<AdjustControlResponse> {
     return adjustControl(input, {
       observe: (platform, deviceId) => ToolsObserve.getUITreeHandler({ platform, deviceId }),
-      fingerprint: (platform, deviceId) => ToolsInteract._captureFingerprint(platform, deviceId),
+      fingerprint: (platform, deviceId, phase) => ToolsInteract._captureFingerprint(platform, deviceId, phase),
       getHandle: id => ToolsInteract._resolvedUiElements.get(id),
       currentHandle: (elements, platform, deviceId, handle) => ToolsInteract._findCurrentResolvedElement(elements, platform, deviceId, handle),
       target: (platform, deviceId, match) => ToolsInteract._resolvedTargetFromElement(ToolsInteract._computeElementId(platform, deviceId, match.el, match.idx), match.el, match.idx),

@@ -26,14 +26,14 @@ export function nextActionId(actionType: string, timestamp: number) {
   return `${actionType}_${timestamp}_${actionSequence}`
 }
 
-export async function captureActionFingerprint(platform?: 'android' | 'ios', deviceId?: string): Promise<string | null> {
+export async function captureActionFingerprint(platform?: 'android' | 'ios', deviceId?: string, phase: 'before' | 'after' = 'before'): Promise<string | null> {
   if (isConditionBlocked()) return null
   if (!platform) return null
   try {
     const result = await ToolsObserve.getScreenFingerprintHandler({ platform, deviceId })
     return result?.fingerprint ?? null
   } catch (error) {
-    if (!isDispatchStarted()) rethrowBudgetExpired(error)
+    if (phase === 'before' && !isDispatchStarted()) rethrowBudgetExpired(error)
     return null
   }
 }

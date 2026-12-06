@@ -3,7 +3,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { handleToolCall, toolDefinitions } from '../../../src/server-core.js'
-import { handleWaitForUI } from '../../../src/server/handlers/interact.js'
+import { handleExpectElementVisible, handleWaitForUI, handleWaitForUIChange } from '../../../src/server/handlers/interact.js'
+import { expectElementAbsent } from '../../../src/server/handlers/journey-assertions.js'
 import { ToolsInteract } from '../../../src/interact/index.js'
 import { ToolsObserve, AndroidObserve } from '../../../src/observe/index.js'
 import { withDeviceReadinessProbe } from '../../../src/observe/device-readiness.js'
@@ -91,15 +92,19 @@ async function run() {
 
     // 4. Standalone wait_for_ui bounds slow observations, retains device, and classifies 0-sample vs 1-sample vs mismatch
     ToolsObserve.getUITreeHandler = originalTree
-    let nativeMode: 'hang' | 'singleLateMatch' | 'settledEmpty' | 'attempt2Match' = 'hang'
+    let nativeMode: 'hang' | 'singleLateMatch' | 'settledEmpty' | 'attempt2Match' | 'mismatchThenHang' | 'absent25ms' = 'hang'
     let nativeCalls = 0
     AndroidObserve.prototype.getUITree = async () => {
       nativeCalls++
-      if (nativeMode === 'hang' || (nativeMode === 'attempt2Match' && nativeCalls === 1)) {
-        await new Promise(resolve => setTimeout(resolve, remainingBudget(250)))
+      if (nativeMode === 'hang' || (nativeMode === 'attempt2Match' && nativeCalls === 1) || (nativeMode === 'mismatchThenHang' && nativeCalls >= 2)) {
+        const waitMs = remainingBudget(250)
+        await new Promise(resolve => setTimeout(resolve, waitMs))
+        if (waitMs < 250) throw new Error('ACTION_TIMEOUT')
         remainingBudget()
       }
-      const elements = nativeMode === 'settledEmpty'
+      if (nativeMode === 'absent25ms') await new Promise(resolve => setTimeout(resolve, 25))
+      if (nativeMode === 'attempt2Match' && nativeCalls === 2) await new Promise(resolve => setTimeout(resolve, 45))
+      const elements = nativeMode === 'settledEmpty' || nativeMode === 'mismatchThenHang' || nativeMode === 'absent25ms'
         ? [{ type: 'TextView', text: 'Session no longer active', visible: true, enabled: true, clickable: false, bounds: [0, 0, 100, 40] }]
         : [{ type: 'TextView', text: 'Onboarding Complete', visible: true, enabled: true, clickable: false, bounds: [0, 0, 100, 40] }]
       if (nativeMode === 'singleLateMatch') await new Promise(resolve => setTimeout(resolve, 90))
@@ -123,24 +128,66 @@ async function run() {
     assert.equal(invalidSel.error.code, 'INVALID_SELECTOR')
     assert.equal(invalidSel.device, undefined)
 
-    // 4c. Multi-attempt retry survives Attempt 1 budget expiry and succeeds on Attempt 2
+    // 4c. Multi-attempt retry (including fractional max_attempts: 1.5 -> 2 attempts) survives Attempt 1 budget expiry and preserves Attempt 2 window
     nativeMode = 'attempt2Match'; nativeCalls = 0
     const retried = decode(await handleToolCall('wait_for_ui', {
       platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' }, condition: 'visible',
-      timeout_ms: 80, poll_interval_ms: 50, retry: { max_attempts: 2, backoff_ms: 10 }
+      timeout_ms: 120, poll_interval_ms: 50, retry: { max_attempts: 1.5, backoff_ms: 10 }
     }))
     assert.equal(retried.status, 'success', JSON.stringify(retried))
     assert.equal(retried.device?.id, device.id)
     assert.equal(retried.metrics.attempts, 2)
 
-    // 4d. Enclosing parent budget expiry rethrows ACTION_TIMEOUT instead of swallowing
+    // 4d. Enclosing operation budget expiry rethrows ACTION_TIMEOUT even when local timeout_ms equals enclosing budget
     nativeMode = 'hang'; nativeCalls = 0
     await assert.rejects(
-      () => runWithBudget(40, () => handleWaitForUI({
-        platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' }, timeout_ms: 500
+      () => runWithBudget(50, () => handleWaitForUI({
+        platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' }, timeout_ms: 50
       })),
       /ACTION_TIMEOUT/
     )
+    await assert.rejects(
+      () => runWithBudget(50, () => handleWaitForUIChange({
+        platform: 'android', deviceId: device.id, expected_change: 'text_change', timeout_ms: 50
+      })),
+      /ACTION_TIMEOUT/
+    )
+    await assert.rejects(
+      () => runWithBudget(50, () => handleExpectElementVisible({
+        platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' }, timeout_ms: 50
+      })),
+      /ACTION_TIMEOUT/
+    )
+
+    // 4d-2. Standalone mismatch on Poll 1 followed by hanging Poll 2 preserves ELEMENT_NOT_FOUND
+    nativeMode = 'mismatchThenHang'; nativeCalls = 0
+    const preservedMismatch = decode(await handleToolCall('wait_for_ui', {
+      platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' }, condition: 'visible',
+      timeout_ms: 110, poll_interval_ms: 50
+    }))
+    assert.equal(preservedMismatch.status, 'timeout')
+    assert.equal(preservedMismatch.error.code, 'ELEMENT_NOT_FOUND', JSON.stringify(preservedMismatch))
+    assert.equal(preservedMismatch.device?.id, device.id)
+
+    // 4d-3. tap_element with live actionTimeoutMs and expired waitFor.timeoutMs reports ACTION_TIMEOUT (not ELEMENT_NOT_FOUND)
+    nativeMode = 'mismatchThenHang'; nativeCalls = 0
+    const tapWaitExpired = decode(await withDeviceReadinessProbe(
+      async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      () => handleToolCall('tap_element', {
+        platform: 'android', deviceId: device.id, selector: { text: 'Onboarding Complete' },
+        actionTimeoutMs: 5000, waitFor: { condition: 'visible', timeoutMs: 110, pollIntervalMs: 50 },
+        verificationMode: 'none', responseMode: 'compact'
+      })
+    ))
+    assert.equal(tapWaitExpired.success, false)
+    assert.equal(tapWaitExpired.failure_code, 'ACTION_TIMEOUT', JSON.stringify(tapWaitExpired))
+
+    // 4d-4. expectElementAbsent (timeout_ms: 0, singleObservation: true, singleAttempt: true) retains enclosing assertion budget
+    nativeMode = 'absent25ms'; nativeCalls = 0
+    const absentResult = await runWithBudget(600, () => expectElementAbsent({
+      selector: { text: 'Onboarding Complete' }, timeoutMs: 500, pollIntervalMs: 100, platform: 'android', deviceId: device.id
+    }))
+    assert.equal(absentResult.success, true, JSON.stringify(absentResult))
 
     // 4e. Single late unstabilized match -> TIMEOUT with condition_satisfied: true (never ELEMENT_NOT_FOUND)
     nativeMode = 'singleLateMatch'; nativeCalls = 0
@@ -210,6 +257,42 @@ async function run() {
     assert.match(ambigAndroid.error?.message ?? '', /Multiple matching devices found/)
     const omittedPlatformAmbig = decode(await handleToolCall('capture_debug_snapshot', {}))
     assert.match(omittedPlatformAmbig.error?.message ?? '', /Multiple matching devices found/)
+    for (const [tool, toolArgs] of [
+      ['wait_for_ui', { platform: 'android', selector: { text: 'Fast' }, timeout_ms: 2000 }],
+      ['wait_for_ui', { platform: 'android', selector: { text: 'Fast' }, timeout_ms: 2000, requireReady: true }],
+      ['wait_for_ui_change', { platform: 'android', expected_change: 'text_change', timeout_ms: 2000 }],
+      ['wait_for_ui_change', { platform: 'android', expected_change: 'text_change', timeout_ms: 2000, requireReady: true }],
+      ['expect_element_visible', { platform: 'android', selector: { text: 'Fast' }, timeout_ms: 2000 }],
+      ['get_app_readiness', { platform: 'android', timeoutMs: 2000 }]
+    ] as const) {
+      const ambigStarted = performance.now()
+      const ambigRes = decode(await handleToolCall(tool, toolArgs))
+      assert.ok(performance.now() - ambigStarted < 300, `${tool} must fail fast on initial device ambiguity`)
+      assert.match(ambigRes.error?.message ?? '', /Multiple matching devices found/, `${tool}: ${JSON.stringify(ambigRes)}`)
+    }
+
+    // Standalone adjust_control preserves converged success when final optional fingerprint read times out
+    _setDeviceListersForTests({ listAndroidDevices: async () => [device] })
+    ToolsObserve.getUITreeHandler = async () => ({
+      device, screen: '', resolution: { width: 720, height: 1600 },
+      elements: [{ text: 'Volume', type: 'android.widget.SeekBar', clickable: true, enabled: true, visible: true,
+        bounds: [0, 0, 200, 40], resourceId: 'seek_vol', state: { value: 50, raw_value: 50, value_range: { min: 0, max: 100 } } }]
+    }) as any
+    let adjustFpCalls = 0
+    ToolsObserve.getScreenFingerprintHandler = async () => {
+      adjustFpCalls++
+      if (adjustFpCalls === 1) return { fingerprint: 'fp_adj_before' } as any
+      throw new Error('ACTION_TIMEOUT')
+    }
+    const adjusted = decode(await withDeviceReadinessProbe(
+      async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      () => handleToolCall('adjust_control', { platform: 'android', deviceId: device.id, selector: { text: 'Volume' }, targetValue: 50 })
+    ))
+    assert.equal(adjusted.success, true, JSON.stringify(adjusted))
+    assert.equal(adjusted.converged, true)
+    assert.equal(adjusted.ui_fingerprint_after, null)
+    ToolsObserve.getUITreeHandler = originalTree
+    ToolsObserve.getScreenFingerprintHandler = originalFingerprint
 
     // 6. Fake-ADB verification: explicit deviceId skips non-target getprop, reuses metadata, and preserves other device snapshots
     _resetDeviceListersForTests()
@@ -253,6 +336,28 @@ else if (args.includes('uiautomator dump /proc/self/fd/1 | cat')) {
       const logged = readFileSync(adbLog, 'utf8').trim().split('\n')
       assert.equal(logged.some(l => l.includes('pixel-wireless')), false, `must not probe non-target device: ${logged.join('; ')}`)
       assert.equal(logged.filter(l => l.includes('ro.product.model')).length, 1, `metadata getprop must run once, not twice: ${logged.join('; ')}`)
+
+      // Parallel wm size timeout during failing uiautomator dump must not emit unhandledRejection
+      writeFileSync(fakeAdb, `#!/usr/bin/env node
+const args = process.argv.slice(2).join(' ')
+if (args === 'devices -l') console.log('List of devices attached\\nemulator-5554          device product:sdk model:sdk')
+else if (args.includes('ro.build.version.release')) console.log('16')
+else if (args.includes('ro.product.model')) console.log('sdk_gphone64_arm64')
+else if (args.includes('ro.kernel.qemu')) console.log('1')
+else if (args.includes('wm size') || args.includes('uiautomator dump')) setTimeout(() => process.exit(1), 400)
+else process.exit(1)
+`)
+      chmodSync(fakeAdb, 0o755)
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => unhandled.push(reason)
+      process.on('unhandledRejection', onUnhandled)
+      try {
+        await assert.rejects(() => runWithBudget(60, () => ToolsObserve.getUITreeHandler({ platform: 'android', deviceId: 'emulator-5554' })), /ACTION_TIMEOUT/)
+        await new Promise(resolve => setTimeout(resolve, 30))
+        assert.equal(unhandled.length, 0, `expected zero unhandled rejections, got: ${unhandled.map(String).join('; ')}`)
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
     } finally {
       if (prevAdb === undefined) delete process.env.ADB_PATH
       else process.env.ADB_PATH = prevAdb

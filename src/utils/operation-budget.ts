@@ -1,15 +1,34 @@
 import { checkDebuggerGuard } from '../debugger/guard.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-export interface OperationBudget { deadline: number; dispatchStarted: boolean; parent?: OperationBudget }
+export type BudgetScope = 'operation' | 'wait_handler' | 'wait_attempt'
+export interface OperationBudget { deadline: number; ownDeadline: number; scope: BudgetScope; dispatchStarted: boolean; parent?: OperationBudget }
 const budgets = new AsyncLocalStorage<OperationBudget>()
 export function hasFiniteBudget() { return Number.isFinite(budgets.getStore()?.deadline) }
 export function isDispatchStarted() { return !!budgets.getStore()?.dispatchStarted }
-export function isParentBudgetExpired() {
-  for (let ancestor = budgets.getStore()?.parent; ancestor; ancestor = ancestor.parent) {
-    if (Number.isFinite(ancestor.deadline) && Math.floor(ancestor.deadline - performance.now()) <= 0) return true
+export function isBudgetNodeExpired(budget?: OperationBudget) {
+  return !!budget && Number.isFinite(budget.ownDeadline) && Math.floor(budget.ownDeadline - performance.now()) <= 0
+}
+export function hasExpiredBudget(budget = budgets.getStore()) {
+  for (let current = budget; current; current = current.parent) {
+    if (isBudgetNodeExpired(current)) return true
   }
   return false
+}
+export function hasExpiredOperationBudget(budget = budgets.getStore()) {
+  for (let current = budget; current; current = current.parent) {
+    if (current.scope === 'operation' && isBudgetNodeExpired(current)) return true
+  }
+  return false
+}
+export function hasExpiredWaitHandlerBudget(budget = budgets.getStore()) {
+  for (let current = budget; current; current = current.parent) {
+    if (current.scope === 'wait_handler' && isBudgetNodeExpired(current)) return true
+  }
+  return false
+}
+export function isParentBudgetExpired() {
+  return hasExpiredBudget(budgets.getStore()?.parent)
 }
 export function isBudgetExpired(error?: unknown) {
   if (error instanceof Error && error.message === 'ACTION_TIMEOUT') return true
@@ -20,9 +39,10 @@ export function isBudgetExpired(error?: unknown) {
 export function rethrowBudgetExpired(error?: unknown) {
   if (isBudgetExpired(error)) throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
 }
-export function runWithBudget<T>(timeoutMs: number, operation: (budget: OperationBudget) => Promise<T>) {
+export function runWithBudget<T>(timeoutMs: number, operation: (budget: OperationBudget) => Promise<T>, scope: BudgetScope = 'operation') {
   const parent = budgets.getStore()
-  const budget = { deadline: Math.min(parent?.deadline ?? Infinity, performance.now() + timeoutMs), dispatchStarted: false, parent }
+  const ownDeadline = performance.now() + timeoutMs
+  const budget: OperationBudget = { deadline: Math.min(parent?.deadline ?? Infinity, ownDeadline), ownDeadline, scope, dispatchStarted: false, parent }
   return budgets.run(budget, () => operation(budget))
 }
 export function remainingBudget(fallback = 0): number {
@@ -41,7 +61,8 @@ export async function runWithSeparateBudget<T>(timeoutMs: number, operation: () 
   const action = budgets.getStore()
   const started = performance.now()
   const parent = action?.parent
-  const budget: OperationBudget = { deadline: Math.min(parent?.deadline ?? Infinity, started + timeoutMs), dispatchStarted: false, parent }
+  const ownDeadline = started + timeoutMs
+  const budget: OperationBudget = { deadline: Math.min(parent?.deadline ?? Infinity, ownDeadline), ownDeadline, scope: 'operation', dispatchStarted: false, parent }
   try {
     return await budgets.run(budget, async () => {
       const result = await operation()
@@ -49,7 +70,8 @@ export async function runWithSeparateBudget<T>(timeoutMs: number, operation: () 
       return result
     })
   } finally {
-    if (action) action.deadline += performance.now() - started
+    const elapsed = performance.now() - started
+    if (action) { action.deadline += elapsed; action.ownDeadline += elapsed }
   }
 }
 export function markDispatchStarted() {

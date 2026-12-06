@@ -21,3 +21,7 @@ export function runWithDeviceContext<T>(device: DeviceInfo, operation: () => Pro
   recordCapturedDevice(device)
   return deviceContext.run(device, operation)
 }
+
+export function isAmbiguousDeviceError(error: unknown) {
+  return /Multiple matching devices found/i.test(String(error ?? ''))
+}

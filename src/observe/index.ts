@@ -1,8 +1,7 @@
 import type { GetUITreeResponse, StateDelta } from '../types.js'
-import { withResolvedDevice } from '../utils/resolve-device.js'
+import { isAmbiguousDeviceError, resolveTargetDevice, withResolvedDevice } from '../utils/resolve-device.js'
 import { rethrowBudgetExpired } from '../utils/operation-budget.js'
 import { ReadinessTracker } from './readiness.js'
-import { resolveTargetDevice } from '../utils/resolve-device.js'
 import { AndroidObserve } from './android.js'
 import { iOSObserve } from './ios.js'
 
@@ -36,7 +35,7 @@ export class ToolsObserve {
       return { observe: new AndroidObserve(), resolved }
     } catch (error) {
       rethrowBudgetExpired(error)
-      if (String(error).includes('Multiple matching devices found')) throw error
+      if (isAmbiguousDeviceError(error)) throw error
       const resolved = await resolveTargetDevice({ platform: 'ios', deviceId, appId })
       return { observe: new iOSObserve(), resolved }
     }

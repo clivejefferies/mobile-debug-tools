@@ -3,8 +3,8 @@ import type { DeviceInfo, WaitForUIChangeResponse } from '../../types.js'
 import type { ObserveUI, UiTree } from '../observation.js'
 import type { ScopeTree } from '../targeting/target-scope.js'
 import type { UiChangeScopeResult, UiChangeSignatureSet } from '../model.js'
-import { hasFiniteBudget, isBudgetExpired, isParentBudgetExpired, remainingBudget } from '../../utils/operation-budget.js'
-import { currentResolvedDevice, withResolvedDevice } from '../../utils/resolve-device.js'
+import { hasExpiredOperationBudget, hasExpiredWaitHandlerBudget, hasFiniteBudget, isBudgetExpired, remainingBudget } from '../../utils/operation-budget.js'
+import { currentResolvedDevice, isAmbiguousDeviceError, withResolvedDevice } from '../../utils/resolve-device.js'
 import { checkDebuggerGuard } from '../../debugger/guard.js'
 import { observeReadinessWait, observeReadinessDeviceWait, isDeviceUnavailable } from '../../observe/readiness.js'
 import { readinessDelay } from '../../observe/readiness-service.js'
@@ -63,22 +63,45 @@ async function sample(s: ChangeWait, deps: ChangeDependencies) {
   else if (changed(s, signatures)) return changeResult(s, true, 'UI change observed')
   return null
 }
+function handleChangeError(state: ChangeWait, error: unknown): boolean {
+  state.candidate = null; state.change = null; state.since = null
+  checkDebuggerGuard()
+  if (!state.device && isAmbiguousDeviceError(error)) throw error
+  if (isBudgetExpired(error)) {
+    if (hasExpiredOperationBudget() || (!state.tracker && !hasExpiredWaitHandlerBudget())) {
+      throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
+    }
+    if (state.tracker) state.tracker.deadline()
+    return true
+  }
+  if (state.tracker && !String(error).includes('READINESS_')) state.tracker.unavailable()
+  if (state.tracker && isDeviceUnavailable(error)) throw error
+  return false
+}
+function sleepBetweenSamples(state: ChangeWait) {
+  return state.clock === systemClock && hasFiniteBudget() ? readinessDelay(300) : state.clock.sleep(300)
+}
+function finalizeSample(state: ChangeWait, result: WaitForUIChangeResponse | null): WaitForUIChangeResponse | 'expired' | null {
+  if (!result) return null
+  if (result.success && state.clock.now() - state.start > state.input.timeout_ms) {
+    if (state.tracker) state.tracker.deadline()
+    return 'expired'
+  }
+  return result
+}
 export async function waitForUIChange(input: ChangeInput, deps: ChangeDependencies): Promise<WaitForUIChangeResponse> {
   const state = createChangeWait(input, deps.clock)
   while (state.clock.now() - state.start < state.input.timeout_ms) {
-    try { const result = await sample(state, deps); if (result) return result }
-    catch (error) {
-      state.candidate = null; state.change = null; state.since = null
-      checkDebuggerGuard()
-      if (isBudgetExpired(error)) {
-        if (isParentBudgetExpired()) throw error instanceof Error && error.message === 'ACTION_TIMEOUT' ? error : new Error('ACTION_TIMEOUT')
-        if (state.tracker) state.tracker.deadline()
-        break
-      }
-      if (state.tracker && !String(error).includes('READINESS_')) state.tracker.unavailable()
-      if (state.tracker && isDeviceUnavailable(error)) throw error
+    try {
+      const outcome = finalizeSample(state, await sample(state, deps))
+      if (outcome === 'expired') break
+      if (outcome) return outcome
+      await sleepBetweenSamples(state)
+    } catch (error) {
+      if (handleChangeError(state, error)) break
+      const slept = await sleepBetweenSamples(state).then(() => true, delayError => !handleChangeError(state, delayError))
+      if (!slept || (isBudgetExpired() && !hasExpiredOperationBudget())) break
     }
-    await (state.clock === systemClock && hasFiniteBudget() ? readinessDelay(300) : state.clock.sleep(300))
   }
   return changeResult(state, false, 'timeout')
 }

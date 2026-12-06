@@ -51,13 +51,18 @@ export function waitFailure(s: UIWaitState, code: string, message: string, obser
   const device = includeDevice ? waitDevice(s) : undefined
   return { status: 'timeout', ...(device ? { device } : {}), error: { code, message }, metrics: { latency_ms: s.clock.now() - s.start, poll_count: s.polls, attempts: s.attempts }, requested: s.requested, observed }
 }
+export function normalizeWaitAttempts(maxAttempts?: number) {
+  return typeof maxAttempts === 'number' && Number.isFinite(maxAttempts) ? Math.max(1, Math.ceil(maxAttempts)) : 1
+}
 export function timeoutFailure(s: UIWaitState): UIWaitResult {
   const a = s.args
   if (s.validSamples === 0) return waitFailure(s, 'TIMEOUT', 'UI observation did not complete within timeout', waitObserved(s, false))
   if (s.met) {
     const message = s.tracker && !s.tracker.ready
       ? 'Readiness predicate wait did not complete'
-      : `Condition ${a.condition} matched on ${s.stable} sample(s) but did not stabilize within timeout`
+      : s.stable >= (a.singleObservation ? 1 : 2)
+        ? `Condition ${a.condition} matched after timeout elapsed`
+        : `Condition ${a.condition} matched on ${s.stable} sample(s) but did not stabilize within timeout`
     return waitFailure(s, 'TIMEOUT', message, waitObserved(s, true))
   }
   if (s.tracker && !s.tracker.ready) return waitFailure(s, 'TIMEOUT', 'Readiness predicate wait did not complete', waitObserved(s, false))

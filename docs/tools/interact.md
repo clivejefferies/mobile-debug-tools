@@ -452,9 +452,9 @@ Timeout response:
 Notes:
 
 - Use `wait_for_ui` to get a stable `elementId` for `tap_element`.
-- Standalone calls bound device resolution and hierarchy acquisitions within `timeout_ms` (per attempt when `retry.max_attempts > 1`) and include resolved `device` metadata when available.
+- Standalone calls bound device resolution and hierarchy acquisitions within `timeout_ms` (per attempt when `requireReady` is `false` and `retry.max_attempts > 1`; `requireReady: true` shares one `timeout_ms` deadline across attempts) and include resolved `device` metadata when available.
 - Timeout `error.code` is `TIMEOUT` when no valid hierarchy observation completed or when a match did not stabilize across consecutive samples (`observed.condition_satisfied: true`), and `ELEMENT_NOT_FOUND` when valid observations completed with the predicate unmet.
-- Pass explicit `deviceId` when multiple Android devices are connected; omitting `deviceId` fails fast with `Multiple matching devices found` rather than picking an arbitrary device.
+- Pass explicit `deviceId` when multiple Android devices are connected; omitting `deviceId` fails fast with `Multiple matching devices found` whenever multiple Android candidates remain after filtering.
 - Use `requested` and `observed` to see what condition was checked and what the latest valid poll found.
 - If the expected outcome is known after the action, follow with `expect_*`.
 
@@ -788,10 +788,12 @@ wait's existing deadline (including retries), and adds no separate hierarchy rea
 ```
 
 Results retain the existing success/timeout envelope and include resolved `device`,
-`readiness` evidence/limitations, and `device_readiness`. Opt-in shared-deadline
-expiry uses `TIMEOUT` while UI readiness is unsettled (`loading`, `transitioning`,
-or `unknown`) or when a match has not stabilized, and uses `ELEMENT_NOT_FOUND`
-when UI readiness is `settled` and valid samples observed no match. A readiness
+`readiness` evidence/limitations, and `device_readiness`. For `wait_for_ui`, opt-in
+shared-deadline expiry sets `error.code` to `TIMEOUT` while UI readiness is unsettled
+(`loading`, `transitioning`, or `unknown`) or when a match has not stabilized, and sets
+`ELEMENT_NOT_FOUND` when UI readiness is `settled` and valid samples observed no match.
+For `wait_for_ui_change`, a readiness timeout returns `timeout: true` with
+`reason: 'timeout'` and does not use a documented error code. A readiness
 timeout never implies that a visible target was absent (`observed.condition_satisfied`
 remains `true` when matched). A visible target while a loader is active cannot pass
 this opt-in check. Observation failure resets readiness continuity; deadline expiry
