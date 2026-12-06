@@ -452,8 +452,10 @@ Timeout response:
 Notes:
 
 - Use `wait_for_ui` to get a stable `elementId` for `tap_element`.
-- Use it before an action when the target element or timing is uncertain.
-- Use `requested` and `observed` to see exactly what condition was checked and what the last poll actually found.
+- Standalone calls bound device resolution and hierarchy acquisitions within `timeout_ms` (per attempt when `requireReady` is `false` and `retry.max_attempts > 1`; `requireReady: true` shares one `timeout_ms` deadline across attempts) and include resolved `device` metadata when available.
+- Timeout `error.code` is `TIMEOUT` when no valid hierarchy observation completed or when a match did not stabilize across consecutive samples (`observed.condition_satisfied: true`), and `ELEMENT_NOT_FOUND` when valid observations completed with the predicate unmet.
+- Pass explicit `deviceId` when multiple Android devices are connected; omitting `deviceId` fails fast with `Multiple matching devices found` whenever multiple Android candidates remain after filtering.
+- Use `requested` and `observed` to see what condition was checked and what the latest valid poll found.
 - If the expected outcome is known after the action, follow with `expect_*`.
 
 ---
@@ -565,6 +567,7 @@ Failure handling:
 
 - `STALE_REFERENCE` -> re-resolve the element, then retry
 - `ELEMENT_NOT_INTERACTABLE` -> wait or refine the target, then retry
+- `ACTION_TIMEOUT` -> retry only when `retryable=true` (`dispatch_started=false`); when `dispatch_started=true`, take a fresh observation before acting again
 - `UNKNOWN` -> capture a snapshot and stop
 
 ---
@@ -712,8 +715,12 @@ Guidance:
 `type_text`, and `press_back` accept `verificationMode` (`none`, `light`, `full`)
 and `responseMode` (`compact`, `debug`). Omitted controls retain `full`/`debug`.
 `none` reports dispatch without post-action accessibility reads. `light` requests
-one fresh tree; an unavailable observation does not turn successful delivery into
-a failed action. Use an explicit assertion to establish the intended outcome.
+one fresh tree, and `full` captures pre/post fingerprints; in both `light` and
+`full`, an unavailable or timed-out post-dispatch observation preserves
+`success: true` and `delivery_status: "delivered"` while reporting
+`verification.status: "unavailable"` and `VERIFICATION_UNAVAILABLE`
+(`retryable: true` applies to verification, never input replay). Use an explicit
+assertion or fresh observation to establish the intended outcome.
 Compact responses retain delivery, retry, lifecycle and verification fields, with
 bounded observation summaries and a read-only diagnostics reference. Optional
 timing/summaries may be omitted with `truncated:true` to fit the output budget.
@@ -780,13 +787,19 @@ wait's existing deadline (including retries), and adds no separate hierarchy rea
 }
 ```
 
-Results retain the existing success/timeout envelope and include `readiness`
-evidence and limitations. Opt-in shared-deadline expiry uses a `TIMEOUT` error
-code and preserves whether the underlying predicate was observed; a readiness
-timeout does not mean that a visible target was absent. A visible target while a loader is active cannot pass
-this opt-in check. Observation failure resets readiness continuity; an exhausted
-budget is not proof of an unresponsive app. Default `requireReady: false` retains
-existing predicate semantics. There is no new journey assertion or change to
+Results retain the existing success/timeout envelope and include resolved `device`,
+`readiness` evidence/limitations, and `device_readiness`. For `wait_for_ui`, opt-in
+shared-deadline expiry sets `error.code` to `TIMEOUT` while UI readiness is unsettled
+(`loading`, `transitioning`, or `unknown`) or when a match has not stabilized, and sets
+`ELEMENT_NOT_FOUND` when UI readiness is `settled` and valid samples observed no match.
+For `wait_for_ui_change`, a readiness timeout returns `timeout: true` with
+`reason: 'timeout'` and does not use a documented error code. A readiness
+timeout never implies that a visible target was absent (`observed.condition_satisfied`
+remains `true` when matched). A visible target while a loader is active cannot pass
+this opt-in check. Observation failure resets readiness continuity; deadline expiry
+adds `DEADLINE_EXCEEDED` without counting a timed-out read as an `OBSERVATION_FAILED`
+sample. Default `requireReady: false` omits `readiness` while still bounding
+acquisitions within `timeout_ms`. There is no new journey assertion or change to
 conditional-action preconditions. See [app readiness](observe.md#app-readiness)
 for supported states and limits.
 

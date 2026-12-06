@@ -2,10 +2,11 @@ import { checkDebuggerGuard } from '../debugger/guard.js'
 import { bindEvidenceDevice } from '../observe/evidence.js'
 import { retainConnectedDeviceSnapshots } from '../observe/snapshot-metadata.js'
 import { measure } from './timing.js'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { DeviceInfo } from "../types.js"
 import { listAndroidDevices } from "./android/utils.js"
 import { listIOSDevices } from "./ios/utils.js"
+import { activeDeviceContext, currentResolvedDevice, isAmbiguousDeviceError, recordCapturedDevice, runWithDeviceContext, withCapturedDevice } from './device-context.js'
+export { currentResolvedDevice, isAmbiguousDeviceError, withCapturedDevice }
 
 export interface ResolveOptions {
   platform: "android" | "ios"
@@ -39,9 +40,9 @@ export function _resetDeviceListersForTests() {
   iosDeviceLister = listIOSDevices
 }
 
-export async function listDevices(platform?: "android" | "ios", appId?: string): Promise<DeviceInfo[]> {
+export async function listDevices(platform?: "android" | "ios", appId?: string, targetDeviceId?: string): Promise<DeviceInfo[]> {
   if (!platform || platform === "android") {
-    const android = await androidDeviceLister(appId)
+    const android = await androidDeviceLister(appId, targetDeviceId)
     if (platform === "android") return android
     const ios = await iosDeviceLister(appId)
     return [...android, ...ios]
@@ -49,27 +50,24 @@ export async function listDevices(platform?: "android" | "ios", appId?: string):
   return iosDeviceLister(appId)
 }
 
-const deviceContext = new AsyncLocalStorage<DeviceInfo>()
-
-export function currentResolvedDevice() { return deviceContext.getStore() }
-
 export function withResolvedDevice<T>(device: DeviceInfo, operation: () => Promise<T>): Promise<T> {
   bindEvidenceDevice(device)
-  return deviceContext.run(device, operation)
+  return runWithDeviceContext(device, operation)
 }
 
 export async function resolveTargetDevice(opts: ResolveOptions): Promise<DeviceInfo> {
   checkDebuggerGuard()
   const device = await resolveDevice(opts)
+  recordCapturedDevice(device)
   bindEvidenceDevice(device)
   return device
 }
 
 async function resolveDevice(opts: ResolveOptions): Promise<DeviceInfo> {
   const { platform, appId, prefer, deviceId } = opts
-  const current = deviceContext.getStore()
+  const current = activeDeviceContext()
   if (current && current.platform === platform && (!deviceId || current.id === deviceId)) return current
-  const devices = await measure('device_resolution_ms', () => listDevices(platform, appId))
+  const devices = await measure('device_resolution_ms', () => listDevices(platform, appId, deviceId))
   retainConnectedDeviceSnapshots(platform, devices.map(device => device.id))
 
   // During unit tests (no adb/xcrun available), provide a lightweight mock device so
@@ -101,22 +99,20 @@ function selectDevice(devices: DeviceInfo[], platform: string, appId?: string, p
   if (candidates.length === 1) return candidates[0]
 
   if (candidates.length > 1) {
-    if (!prefer) {
-      const physical = candidates.filter(d => !d.simulator)
-      if (physical.length === 1) return physical[0]
-      if (physical.length > 1) candidates = physical
-    }
-
-    // Prefer booted iOS simulators if present
+    // Prefer booted iOS simulators if present; Android requires explicit disambiguation.
     if (platform === 'ios') {
+      if (!prefer) {
+        const physical = candidates.filter(d => !d.simulator)
+        if (physical.length === 1) return physical[0]
+        if (physical.length > 1) candidates = physical
+      }
       const booted = candidates.filter((d: DeviceInfo) => !!d.booted)
       if (booted.length === 1) return booted[0]
-      if (booted.length > 1) return booted[0] // if multiple booted, pick the first
-    }
-
-    candidates.sort((a, b) => parseNumericVersion(b.osVersion) - parseNumericVersion(a.osVersion))
-    if (candidates.length > 1 && parseNumericVersion(candidates[0].osVersion) > parseNumericVersion(candidates[1].osVersion)) {
-      return candidates[0]
+      if (booted.length > 1) return booted[0]
+      candidates.sort((a, b) => parseNumericVersion(b.osVersion) - parseNumericVersion(a.osVersion))
+      if (candidates.length > 1 && parseNumericVersion(candidates[0].osVersion) > parseNumericVersion(candidates[1].osVersion)) {
+        return candidates[0]
+      }
     }
 
     const list = candidates.map(d => ({ id: d.id, platform: d.platform, osVersion: d.osVersion, model: d.model, simulator: d.simulator, appInstalled: d.appInstalled, appInstallation: d.appInstallation }))

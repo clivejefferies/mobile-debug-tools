@@ -22,7 +22,7 @@ Recommended Usage:
 3. Call an action tool such as tap_element
 4. If needed, wait for transition using wait_for_*
 5. Call expect_screen as the final verification step
-6. If success=false, treat the outcome as unverified and follow the action tool retry guidance
+6. If success=false, inspect observed_screen or take a fresh observation before deciding whether to act again
 
 Verification Guidance:
 - Primary and authoritative verification tool for navigation outcomes
@@ -36,7 +36,7 @@ Constraints:
 - Must not rely on natural-language interpretation or reasoning
 
 Failure Handling:
-- success=false means the expected screen was not reached; retry or recover using the action tool's failure strategy`,
+- success=false means the expected screen was not reached; inspect observed_screen or observe again rather than automatically replaying a delivered action`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,7 +70,7 @@ Recommended Usage:
 3. Call an action tool such as tap_element
 4. If needed, wait for UI availability using wait_for_*
 5. Call expect_element_visible as the final verification step
-6. If success=false, follow the action tool retry guidance
+6. If success=false, inspect observed or take a fresh observation before deciding whether to act again
 
 Verification Guidance:
 - Primary and authoritative verification tool for expected element appearance or visibility
@@ -83,7 +83,7 @@ Constraints:
 - Must not rely on natural-language interpretation or reasoning
 
 Failure Handling:
-- TIMEOUT → retry verification once or retry the action after re-resolving
+- TIMEOUT → retry verification or take a fresh observation; do not automatically replay a delivered action
 - UNKNOWN → capture a snapshot and stop`,
     inputSchema: {
       type: 'object',

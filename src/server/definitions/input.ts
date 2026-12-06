@@ -34,7 +34,7 @@ Verification Guidance:
 - Do not use wait_for_* alone as final verification when an applicable expect_* tool exists
 
 Failure Handling:
-- TIMEOUT → retry once
+- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again
 - UNKNOWN → capture a snapshot and stop`,
     inputSchema: {
       type: 'object',
@@ -95,7 +95,7 @@ Verification Guidance:
 - Do not use wait_for_* alone as final verification when an applicable expect_* tool exists
 
 Failure Handling:
-- TIMEOUT → retry once
+- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again
 - UNKNOWN → capture a snapshot and stop`,
     inputSchema: {
       type: 'object',
@@ -205,7 +205,7 @@ Verification Guidance:
 - Do not use wait_for_* alone as final verification when an applicable expect_* tool exists
 
 Failure Handling:
-- TIMEOUT → retry once
+- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again
 - UNKNOWN → re-focus the input or capture a snapshot`,
     inputSchema: {
       type: 'object',
@@ -256,7 +256,7 @@ Verification Guidance:
 - Do not use wait_for_* alone as final verification when an applicable expect_* tool exists
 
 Failure Handling:
-- TIMEOUT → retry once
+- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again
 - UNKNOWN → capture a snapshot and stop`,
     inputSchema: {
       type: 'object',

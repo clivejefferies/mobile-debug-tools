@@ -1,10 +1,10 @@
 import { encodeScreenshot } from '../screenshot-encoding.js'
 import { spawn } from "child_process"
 import { CaptureAndroidScreenResponse, DeviceInfo } from "../../types.js"
-import { getAdbCmd, execAdb, getAndroidDeviceMetadata, getDeviceInfo } from "../../utils/android/utils.js"
+import { getAdbCmd, execAdb, getObservedAndroidDeviceMetadata, getDeviceInfo } from "../../utils/android/utils.js"
 import { parsePngSize } from "../../utils/image.js"
 export async function collectCaptureScreen(deviceId?: string): Promise<CaptureAndroidScreenResponse> {
-  const metadata = await getAndroidDeviceMetadata("", deviceId)
+  const metadata = await getObservedAndroidDeviceMetadata("", deviceId)
   const deviceInfo: DeviceInfo = getDeviceInfo(deviceId || 'default', metadata)
 
   return new Promise((resolve, reject) => {

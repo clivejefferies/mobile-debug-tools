@@ -6,7 +6,7 @@ import { interactionControls } from '../../contracts/execution-controls.js'
 import { currentEvidenceActionId, markEvidenceVerification } from '../../observe/evidence.js'
 import { measure, withTiming } from '../../utils/timing.js'
 import { randomUUID } from 'node:crypto'
-import { runWithBudget } from '../../utils/operation-budget.js'
+import { rethrowBudgetExpired, runWithBudget } from '../../utils/operation-budget.js'
 import { validateExpectedState } from '../schemas/condition-schema.js'
 import { conditionFailureCode, createConditionalAction, withConditionalAction } from '../../interact/conditional-action.js'
 import { resolveTargetDevice, withResolvedDevice, currentResolvedDevice } from '../../utils/resolve-device.js'
@@ -55,7 +55,10 @@ function createAction(type: string, args: ToolCallArgs, timing: Record<string, n
 type Action = ReturnType<typeof createAction>
 async function executeWithDeviceState(args: ToolCallArgs, execute: ToolHandler) {
   const result = payloadOf(await execute(args))
-  result.device_readiness = await observeDeviceReadiness(result.device ?? currentResolvedDevice())
+  result.device_readiness = await observeDeviceReadiness(result.device ?? currentResolvedDevice()).catch(error => {
+    if (!result.success) rethrowBudgetExpired(error)
+    return unknownDeviceReadiness('DEVICE_OBSERVATION_UNAVAILABLE')
+  })
   return result
 }
 function actionError(type: string, error: unknown) {
@@ -135,20 +138,23 @@ async function verifyAction(s: Action) {
     })
     if (s.observationAvailable && tree?.device) s.delta = ToolsObserve.getLatestStateDelta(tree.device.platform as PlatformArg, tree.device.id) ?? undefined
   }
-  if (!s.blocked && controls.verificationMode === 'full' && s.dispatchStarted) markEvidenceVerification()
+  if (!s.blocked && controls.verificationMode === 'full' && s.dispatchStarted) {
+    s.observationAvailable = !('ui_fingerprint_after' in s.result) || Boolean(s.result.ui_fingerprint_after)
+    if (s.observationAvailable) markEvidenceVerification()
+  }
 }
 function actionResponse(s: Action) {
   const { timing, started, controls, condition, budgetMs } = s
   const compact = compactAction(s.result, controls.verificationMode, s.dispatchStarted, s.delta, performance.now() - started)
   if (s.blocked) compact.verification.status = 'not_requested'
-  if (s.result.success && controls.verificationMode === 'light' && !s.observationAvailable) compact.verification.status = 'unavailable'
+  if (s.result.success && ['light', 'full'].includes(controls.verificationMode) && !s.observationAvailable) compact.verification.status = 'unavailable'
   const evidence = {
     ...compact,
     ...(condition ? {
       condition: condition.result
     } : {}),
     ...(controls.verificationMode === 'light' ? { state_delta_available: !!s.delta } : {}),
-    ...(s.result.success && controls.verificationMode === 'light' && !s.observationAvailable ? { verification_diagnostic: { code: 'VERIFICATION_UNAVAILABLE', retryable: true } } : {})
+    ...(s.result.success && ['light', 'full'].includes(controls.verificationMode) && !s.observationAvailable ? { verification_diagnostic: { code: 'VERIFICATION_UNAVAILABLE', retryable: true } } : {})
   }
   return wrapResponse({
     ...s.result, ...evidence, timing: { ...timing, total_ms: performance.now() - started },

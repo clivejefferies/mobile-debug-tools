@@ -12,6 +12,7 @@ import type {
 } from '../types.js'
 import { ToolsObserve } from '../observe/index.js'
 import { isConditionBlocked } from '../interact/conditional-action.js'
+import { isDispatchStarted, rethrowBudgetExpired } from '../utils/operation-budget.js'
 
 export const DEFAULT_MAX_RECOVERY_ATTEMPTS = 3
 export const DEFAULT_MAX_RETRY_DEPTH = 3
@@ -25,13 +26,14 @@ export function nextActionId(actionType: string, timestamp: number) {
   return `${actionType}_${timestamp}_${actionSequence}`
 }
 
-export async function captureActionFingerprint(platform?: 'android' | 'ios', deviceId?: string): Promise<string | null> {
+export async function captureActionFingerprint(platform?: 'android' | 'ios', deviceId?: string, phase: 'before' | 'after' = 'before'): Promise<string | null> {
   if (isConditionBlocked()) return null
   if (!platform) return null
   try {
     const result = await ToolsObserve.getScreenFingerprintHandler({ platform, deviceId })
     return result?.fingerprint ?? null
-  } catch {
+  } catch (error) {
+    if (phase === 'before' && !isDispatchStarted()) rethrowBudgetExpired(error)
     return null
   }
 }

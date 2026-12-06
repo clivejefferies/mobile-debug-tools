@@ -43,7 +43,7 @@ export async function adjustControl(input: AdjustmentInput, deps: AdjustmentDepe
     const outcome = await attempt(state, prepared, deps)
     if (outcome !== 'retry' && outcome !== 'next') return outcome
   }
-  const after = await deps.fingerprint(state.platform, state.deviceId)
+  const after = await deps.fingerprint(state.platform, state.deviceId, 'after')
   return failAdjustment(state, 'CONTROL_CONVERGENCE_FAILED', 'control did not converge within the allotted attempts', true,
     state.target, state.device, state.observed, state.attempts, state.mode, after)
 }

@@ -1,7 +1,7 @@
 import type { GetUITreeResponse, StateDelta } from '../types.js'
-import { withResolvedDevice } from '../utils/resolve-device.js'
+import { isAmbiguousDeviceError, resolveTargetDevice, withResolvedDevice } from '../utils/resolve-device.js'
+import { rethrowBudgetExpired } from '../utils/operation-budget.js'
 import { ReadinessTracker } from './readiness.js'
-import { resolveTargetDevice } from '../utils/resolve-device.js'
 import { AndroidObserve } from './android.js'
 import { iOSObserve } from './ios.js'
 
@@ -33,7 +33,9 @@ export class ToolsObserve {
     try {
       const resolved = await resolveTargetDevice({ platform: 'android', deviceId, appId })
       return { observe: new AndroidObserve(), resolved }
-    } catch {
+    } catch (error) {
+      rethrowBudgetExpired(error)
+      if (isAmbiguousDeviceError(error)) throw error
       const resolved = await resolveTargetDevice({ platform: 'ios', deviceId, appId })
       return { observe: new iOSObserve(), resolved }
     }
@@ -44,7 +46,7 @@ export class ToolsObserve {
   static async getUITreeHandler({ platform, deviceId, responseMode = 'debug', sinceSnapshotRevision }: { platform?: 'android' | 'ios', deviceId?: string, responseMode?: 'compact' | 'debug', sinceSnapshotRevision?: number }) {
     const { observe, resolved } = await ToolsObserve.resolveObserve(platform, deviceId)
     const acquisitionStarted = Date.now()
-    const tree = await observe.getUITree(resolved.id)
+    const tree = await withResolvedDevice(resolved, () => observe.getUITree(resolved.id))
     tree.readiness = new ReadinessTracker(resolved.platform, resolved.id).observe(tree, acquisitionStarted)
     if (responseMode !== 'compact') return tree
     const revision = tree?.snapshot_revision ?? null
@@ -66,7 +68,7 @@ export class ToolsObserve {
   static async getCurrentScreenHandler({ deviceId }: { deviceId?: string }) {
     const { observe, resolved } = await ToolsObserve.resolveObserve('android', deviceId)
     // getCurrentScreen is Android-specific
-    return await (observe as AndroidObserve).getCurrentScreen(resolved.id)
+    return await withResolvedDevice(resolved, () => (observe as AndroidObserve).getCurrentScreen(resolved.id))
   }
 
   static async getLogsHandler({ platform, appId, deviceId, pid, tag, level, contains, since_seconds, limit, lines }: { platform?: 'android' | 'ios', appId?: string, deviceId?: string, pid?: number, tag?: string, level?: string, contains?: string, since_seconds?: number, limit?: number, lines?: number }) {
@@ -78,7 +80,7 @@ export class ToolsObserve {
       return { device: resolved, logs: [], crashLines: [], logCount: 0, error: { code: 'INVALID_FILTER', message: `Unsupported level filter: ${level}` } }
     }
 
-    const response = await observe.getLogs(filters)
+    const response = await withResolvedDevice(resolved, () => observe.getLogs(filters))
     const logs = Array.isArray(response.logs) ? response.logs : []
     const crashLines = logs.filter(entry => /FATAL EXCEPTION/i.test(entry.message))
     const anyFilterApplied = !!(appId || pid || tag || level || contains || since_seconds)
@@ -118,17 +120,15 @@ export class ToolsObserve {
 
   static async captureScreenshotHandler({ platform, deviceId }: { platform?: 'android' | 'ios', deviceId?: string }) {
     const { observe, resolved } = await ToolsObserve.resolveObserve(platform, deviceId)
-    if (observe instanceof AndroidObserve) {
-      return await observe.captureScreen(resolved.id)
-    } else {
-      return await (observe as iOSObserve).captureScreenshot(resolved.id)
-    }
+    return await withResolvedDevice(resolved, () => observe instanceof AndroidObserve
+      ? observe.captureScreen(resolved.id)
+      : (observe as iOSObserve).captureScreenshot(resolved.id))
   }
 
   static async getScreenFingerprintHandler({ platform, deviceId }: { platform?: 'android' | 'ios', deviceId?: string } = {}) {
     const { observe, resolved } = await ToolsObserve.resolveObserve(platform, deviceId)
     // Both observes implement getScreenFingerprint
-    return await (observe).getScreenFingerprint(resolved.id)
+    return await withResolvedDevice(resolved, () => (observe).getScreenFingerprint(resolved.id))
   }
 
   static async captureDebugSnapshotHandler({ reason, includeLogs = true, includeScreenshot = true, logLines = 200, platform, appId, deviceId, sessionId }: { reason?: string; includeLogs?: boolean; includeScreenshot?: boolean; logLines?: number; platform?: 'android' | 'ios'; appId?: string; deviceId?: string; sessionId?: string } = {}) {
