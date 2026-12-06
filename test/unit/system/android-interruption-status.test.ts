@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { getSystemStatus } from '../../../src/system/index.js'
+import { isDeviceUnavailable } from '../../../src/observe/readiness.js'
 import { listAndroidDevices } from '../../../src/utils/android/utils.js'
 import { resolveTargetDevice } from '../../../src/utils/resolve-device.js'
+import { resolveCleanupFailure } from '../../device/automated/latency/end-to-end-report.js'
 
 async function run() {
   const dir = mkdtempSync(path.join(tmpdir(), 'mcp-interruption-status-'))
@@ -16,6 +18,7 @@ async function run() {
     ADB_PATH: process.env.ADB_PATH,
     EMULATOR_PATH: process.env.EMULATOR_PATH,
     FAKE_ADB_DEVICES: process.env.FAKE_ADB_DEVICES,
+    FAKE_ADB_DEVICES_FAIL: process.env.FAKE_ADB_DEVICES_FAIL,
     FAKE_AVDS: process.env.FAKE_AVDS,
     MOBILE_DEBUG_MCP_HOST_OS: process.env.MOBILE_DEBUG_MCP_HOST_OS
   }
@@ -29,6 +32,10 @@ if (args[0] === '--version') {
   process.exit(0)
 }
 if (args[0] === 'devices') {
+  if (process.env.FAKE_ADB_DEVICES_FAIL === '1') {
+    console.error('adb: failed to talk to daemon')
+    process.exit(1)
+  }
   console.log(process.env.FAKE_ADB_DEVICES || 'List of devices attached')
   process.exit(0)
 }
@@ -58,8 +65,8 @@ if (args[0] === '-s' && args[2] === 'shell' && args[3] === 'getprop') {
     process.exit(1)
   }
   if (args[4] === 'ro.build.version.release') console.log('16')
-  else if (args[4] === 'ro.product.model') console.log(args[1].startsWith('emulator-') ? 'sdk_gphone64_arm64' : 'Pixel 9 Pro')
-  else if (args[4] === 'ro.kernel.qemu') console.log(args[1].startsWith('emulator-') ? '1' : '0')
+  else if (args[4] === 'ro.product.model') console.log(args[1].startsWith('emulator-') || args[1] === '127.0.0.1:5555' ? 'sdk_gphone64_arm64' : 'Pixel 9 Pro')
+  else if (args[4] === 'ro.kernel.qemu') console.log(args[1].startsWith('emulator-') || args[1] === '127.0.0.1:5555' ? '1' : '0')
   process.exit(0)
 }
 console.log('OK')
@@ -145,10 +152,53 @@ process.exit(1)
     await assert.rejects(() => resolveTargetDevice({ platform: 'android', deviceId: 'emulator-5554' }), /Device 'emulator-5554' is offline/)
     await assert.rejects(() => resolveTargetDevice({ platform: 'android', prefer: 'emulator' }), /No online Android devices available \(emulator-5554: offline\)/)
 
-    // 4. Latency harness end-to-end.ts preserves primary interruption failure reason when cleanup fails
-    const harnessSource = readFileSync('test/device/automated/latency/end-to-end.ts', 'utf8')
-    assert.match(harnessSource, /cleanupError\s*=\s*'CLEANUP_FAILED'/)
-    assert.match(harnessSource, /fatal\s*\?\?=\s*'CLEANUP_FAILED'/, 'end-to-end.ts must not overwrite primary fatal reason with CLEANUP_FAILED')
+    // 3b. Two-token "no permissions (...)" ADB state, TCP sdk_gphone emulator serial, and failed adb devices -l discovery
+    process.env.FAKE_ADB_DEVICES = [
+      'List of devices attached',
+      'usb-phone\tno permissions (user in plugdev group; are your udev rules wrong?)',
+      '127.0.0.1:5555\tdevice product:sdk_gphone64_arm64 model:sdk_gphone64_arm64'
+    ].join('\n')
+    const noPermStatus: any = await getSystemStatus()
+    assert.deepEqual(noPermStatus.android.devices, [
+      { id: 'usb-phone', state: 'degraded', adbState: 'no permissions', simulator: false },
+      { id: '127.0.0.1:5555', state: 'connected', adbState: 'device', simulator: true }
+    ])
+    assert.deepEqual(noPermStatus.android.avds.runningSerials, ['127.0.0.1:5555'])
+    const listedNoPerm = await listAndroidDevices()
+    assert.equal(listedNoPerm.find(d => d.id === 'usb-phone')?.state, 'no permissions')
+    assert.equal(listedNoPerm.find(d => d.id === '127.0.0.1:5555')?.simulator, true)
+    let noPermErr: unknown
+    await assert.rejects(async () => {
+      try { await resolveTargetDevice({ platform: 'android', deviceId: 'usb-phone' }) }
+      catch (e) { noPermErr = e; throw e }
+    }, /Device 'usb-phone' is no permissions/)
+    assert.equal(isDeviceUnavailable(noPermErr), true)
+
+    process.env.FAKE_ADB_DEVICES_FAIL = '1'
+    process.env.FAKE_AVDS = 'Pixel_9_Pro\n'
+    const failedDiscovery: any = await getSystemStatus()
+    assert.equal(failedDiscovery.android.avds.runningSerials, null, 'failed adb devices -l must report runningSerials: null rather than []')
+    assert.equal(failedDiscovery.android.failures.some((f: any) => f.code === 'DEVICE_DISCOVERY_FAILED'), true)
+    assert.equal(failedDiscovery.android.failures.some((f: any) => f.code === 'DEVICE_NOT_FOUND'), false)
+    delete process.env.FAKE_ADB_DEVICES_FAIL
+
+    // 4. Latency harness resolveCleanupFailure behavioral checks + end-to-end.ts smoke prerequisite check
+    assert.deepEqual(resolveCleanupFailure('INTERRUPTED', { server: true, fixture: false }), {
+      fatal: 'INTERRUPTED',
+      cleanupError: 'CLEANUP_FAILED'
+    })
+    assert.deepEqual(resolveCleanupFailure('TRANSPORT_OR_RESPONSE_FAILED', { server: false, fixture: true }), {
+      fatal: 'TRANSPORT_OR_RESPONSE_FAILED',
+      cleanupError: 'CLEANUP_FAILED'
+    })
+    assert.deepEqual(resolveCleanupFailure(undefined, { server: true, fixture: false }), {
+      fatal: 'CLEANUP_FAILED',
+      cleanupError: 'CLEANUP_FAILED'
+    })
+    assert.deepEqual(resolveCleanupFailure('INTERRUPTED', { server: true, fixture: true }), {
+      fatal: 'INTERRUPTED',
+      cleanupError: undefined
+    })
     const smokeJsonPath = 'docs/benchmarks/end-to-end-latency/smoke.json'
     const smokeMdPath = 'docs/benchmarks/end-to-end-latency/smoke.md'
     const origSmokeJson = readFileSync(smokeJsonPath)

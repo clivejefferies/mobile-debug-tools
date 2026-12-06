@@ -27,7 +27,7 @@ async function shutdown() {
       systemTraces.shutdown(),
       debuggerSessions.shutdown(),
       iosDebuggerSessions.shutdown(),
-      ToolsObserve.shutdownLogStreams()
+      ToolsObserve.shutdownLogStreams({ finalExit: true })
     ])
     if ((debuggers.length + iosDebuggers.length)) { exitCode = 1; console.error('Debugger shutdown cleanup incomplete', [...debuggers, ...iosDebuggers].map(s => s.cleanup)) }
     if (remaining.length) {

@@ -6,16 +6,28 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { ToolsObserve } from '../../../src/observe/index.js'
+import { activeLogStreams } from '../../../src/observe/android/context.js'
 
 function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true }
   catch (e) { return (e as NodeJS.ErrnoException).code !== 'ESRCH' }
 }
 
+async function waitUntil<T>(probe: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 3000): Promise<T> {
+  const deadline = performance.now() + timeoutMs
+  let last = await probe()
+  while (!predicate(last) && performance.now() < deadline) {
+    await delay(25)
+    last = await probe()
+  }
+  return last
+}
+
 async function run() {
   const dir = mkdtempSync(path.join(tmpdir(), 'mcp-logstream-lifecycle-'))
   const fakeAdb = path.join(dir, 'adb')
   const pidRecord = path.join(dir, 'logcat.pid')
+  const allPidsRecord = path.join(dir, 'logcat-all.pids')
   const savedAdb = process.env.ADB_PATH
   const savedTmp = process.env.TMPDIR
 
@@ -33,8 +45,9 @@ if (args.includes('getprop')) {
   process.exit(0)
 }
 if (args.includes('pidof')) {
-  console.log('4242')
-  process.exit(0)
+  const wait = Number(process.env.FAKE_PIDOF_DELAY_MS || '0')
+  setTimeout(() => { console.log('4242'); process.exit(0) }, wait)
+  return
 }
 if (args.includes('logcat') && args.includes('-d')) {
   console.log('12-06 14:00:00.000  4242  4242 I FreshLogs: fallback_get_logs_line')
@@ -42,6 +55,7 @@ if (args.includes('logcat') && args.includes('-d')) {
 }
 if (args.includes('logcat')) {
   fs.writeFileSync(${JSON.stringify(pidRecord)}, String(process.pid))
+  fs.appendFileSync(${JSON.stringify(allPidsRecord)}, String(process.pid) + '\\n')
   console.log('12-06 14:01:00.000  4242  4242 E LiveStream: fresh_stream_line')
   if (process.env.FAKE_LOGCAT_EXIT === '1') {
     setTimeout(() => process.exit(0), 40)
@@ -95,9 +109,11 @@ console.log('OK')
     })
     assert.equal(started.success, true)
     assert.equal((started as any).stream_status, 'active')
-    await delay(50)
 
-    const activeRead: any = await ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: untrackedId })
+    const activeRead: any = await waitUntil(
+      () => ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: untrackedId }),
+      (res: any) => res.entries.some((e: any) => String(e.message).includes('fresh_stream_line'))
+    )
     assert.equal(activeRead.stream_status, 'active')
     assert.equal(activeRead.device?.id, 'emulator-5554')
     assert.equal(activeRead.entries.some((e: any) => String(e.message).includes('stale')), false, 'stale pre-start crash must be truncated')
@@ -108,13 +124,52 @@ console.log('OK')
     const stoppedTwice: any = await ToolsObserve.stopLogStreamHandler({ platform: 'android', sessionId: untrackedId })
     assert.deepEqual(stoppedTwice, { success: true, stopped: false, stream_status: 'stopped' })
 
+    // 2b. Overlapping concurrent start_log_stream calls on the same sessionId serialize cleanly without orphaning children
+    writeFileSync(allPidsRecord, '')
+    process.env.FAKE_PIDOF_DELAY_MS = '40'
+    const [concurrentA, concurrentB] = await Promise.all([
+      ToolsObserve.startLogStreamHandler({ platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: 'race-session' }),
+      ToolsObserve.startLogStreamHandler({ platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: 'race-session' })
+    ])
+    delete process.env.FAKE_PIDOF_DELAY_MS
+    assert.equal(concurrentA.success, true)
+    assert.equal(concurrentB.success, true)
+    await waitUntil(
+      () => ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: 'race-session' }),
+      (res: any) => res.entries.some((e: any) => String(e.message).includes('fresh_stream_line'))
+    )
+    const activeRacePid = activeLogStreams.get('race-session')?.proc.pid ?? 0
+    assert.ok(activeRacePid > 0 && pidAlive(activeRacePid), 'latest stream child must remain active')
+    const spawnedRacePids = readFileSync(allPidsRecord, 'utf8').trim().split('\n').map(Number).filter(Boolean)
+    assert.ok(spawnedRacePids.includes(activeRacePid))
+    for (const pid of spawnedRacePids) {
+      if (pid !== activeRacePid) assert.equal(pidAlive(pid), false, 'superseded overlapping stream child must be terminated')
+    }
+    await ToolsObserve.stopLogStreamHandler({ platform: 'android', sessionId: 'race-session' })
+    assert.equal(pidAlive(activeRacePid), false)
+
+    // 2c. >100 ended sessions still have all owned temp files unlinked on shutdownLogStreams
+    const bulkIds = Array.from({ length: 105 }, (_, i) => `evict-${i}`)
+    const bulkFiles = bulkIds.map(sid => path.join(dir, `mobile-debug-log-${sid}.ndjson`))
+    for (let offset = 0; offset < bulkIds.length; offset += 25) {
+      await Promise.all(bulkIds.slice(offset, offset + 25).map(async sid => {
+        await ToolsObserve.startLogStreamHandler({ platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: sid })
+        await ToolsObserve.stopLogStreamHandler({ platform: 'android', sessionId: sid })
+      }))
+    }
+    assert.equal(bulkFiles.every(f => existsSync(f)), true)
+    await ToolsObserve.shutdownLogStreams()
+    assert.equal(bulkFiles.some(f => existsSync(f)), false, 'shutdownLogStreams must unlink owned files even after endedLogStreams cap eviction')
+
     // 3. Unexpected stream exit (simulated emulator disconnect) transitions stream_status to 'exited'
     process.env.FAKE_LOGCAT_EXIT = '1'
     await ToolsObserve.startLogStreamHandler({
       platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: 'disconnect-stream'
     })
-    await delay(100)
-    const exitedRead: any = await ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: 'disconnect-stream' })
+    const exitedRead: any = await waitUntil(
+      () => ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: 'disconnect-stream' }),
+      (res: any) => res.stream_status === 'exited'
+    )
     assert.equal(exitedRead.stream_status, 'exited')
     delete process.env.FAKE_LOGCAT_EXIT
 
@@ -123,32 +178,49 @@ console.log('OK')
     // 4. Real server.js SIGTERM shutdown kills active logcat child and unlinks owned temp file
     const shutdownSession = 'server-shutdown-stream'
     const shutdownFile = path.join(dir, `mobile-debug-log-${shutdownSession}.ndjson`)
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: ['dist/server.js'],
-      env: { ...process.env, ADB_PATH: fakeAdb, TMPDIR: dir } as Record<string, string>,
-      stderr: 'pipe'
-    })
-    const client = new Client({ name: 'logstream-shutdown-test', version: '1.0.0' })
-    await client.connect(transport)
-    const reply = await client.callTool({
-      name: 'start_log_stream',
-      arguments: { platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: shutdownSession }
-    })
-    const startPayload = JSON.parse(((reply.content as any[])[0]).text)
-    assert.equal(startPayload.success, true)
-    await delay(60)
-    const childPid = Number(readFileSync(pidRecord, 'utf8').trim())
-    assert.ok(childPid > 0 && pidAlive(childPid), 'spawned logcat child should be alive before server shutdown')
-    assert.equal(existsSync(shutdownFile), true)
+    writeFileSync(pidRecord, '')
+    let transport: StdioClientTransport | undefined
+    let client: Client | undefined
+    let childPid = 0
+    try {
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: ['dist/server.js'],
+        env: { ...process.env, ADB_PATH: fakeAdb, TMPDIR: dir } as Record<string, string>,
+        stderr: 'pipe'
+      })
+      client = new Client({ name: 'logstream-shutdown-test', version: '1.0.0' })
+      await client.connect(transport)
+      const reply = await client.callTool({
+        name: 'start_log_stream',
+        arguments: { platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: shutdownSession }
+      })
+      const startPayload = JSON.parse(((reply.content as any[])[0]).text)
+      assert.equal(startPayload.success, true)
+      childPid = await waitUntil(
+        async () => Number((existsSync(pidRecord) ? readFileSync(pidRecord, 'utf8') : '').trim()) || 0,
+        pid => pid > 0 && pidAlive(pid)
+      )
+      assert.ok(childPid > 0 && pidAlive(childPid), 'spawned logcat child should be alive before server shutdown')
+      assert.equal(existsSync(shutdownFile), true)
 
-    process.kill(transport.pid!, 'SIGTERM')
-    const waitDeadline = performance.now() + 3000
-    while ((pidAlive(childPid) || existsSync(shutdownFile)) && performance.now() < waitDeadline) {
-      await delay(40)
+      process.kill(transport.pid!, 'SIGTERM')
+      const waitDeadline = performance.now() + 3000
+      while ((pidAlive(childPid) || existsSync(shutdownFile)) && performance.now() < waitDeadline) {
+        await delay(40)
+      }
+      assert.equal(pidAlive(childPid), false, 'server shutdown must terminate owned logcat child')
+      assert.equal(existsSync(shutdownFile), false, 'server shutdown must unlink owned log stream temp file')
+    } finally {
+      if (transport?.pid && pidAlive(transport.pid)) {
+        try { process.kill(transport.pid, 'SIGKILL') } catch { /* ignore */ }
+      }
+      if (childPid > 0 && pidAlive(childPid)) {
+        try { process.kill(childPid, 'SIGKILL') } catch { /* ignore */ }
+      }
+      await client?.close().catch(() => undefined)
+      await transport?.close().catch(() => undefined)
     }
-    assert.equal(pidAlive(childPid), false, 'server shutdown must terminate owned logcat child')
-    assert.equal(existsSync(shutdownFile), false, 'server shutdown must unlink owned log stream temp file')
 
     console.log('PASS Spec 038 log-stream truncation, status transitions, snapshot fallback, and server shutdown cleanup')
   } finally {

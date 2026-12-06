@@ -3,7 +3,17 @@ import { spawn } from "child_process"
 import { getAdbCmd, execAdb, parseLogLine } from "../../utils/android/utils.js"
 import { createWriteStream, promises as fsPromises } from "fs"
 import path from "path"
-import { activeLogStreams, endedLogStreams, recordEndedLogStream, type ActiveLogStreamEntry } from './context.js'
+import {
+  activeLogStreams,
+  drainAndroidLogSessionQueues,
+  endedLogStreams,
+  isAndroidLogStreamsClosing,
+  markAndroidLogStreamsClosing,
+  ownedAndroidLogFiles,
+  recordEndedLogStream,
+  serializeAndroidLogSession,
+  type ActiveLogStreamEntry
+} from './context.js'
 
 async function terminateStreamProcess(entry: ActiveLogStreamEntry) {
   entry.stopping = true
@@ -18,74 +28,102 @@ async function terminateStreamProcess(entry: ActiveLogStreamEntry) {
   try { entry.stream?.end() } catch { /* ignore */ }
 }
 
+async function openTruncatedStream(file: string): Promise<import('node:fs').WriteStream> {
+  const stream = createWriteStream(file, { flags: 'w' })
+  await new Promise<void>((resolve, reject) => {
+    const onOpen = () => { stream.off('error', onError); resolve() }
+    const onError = (err: Error) => { stream.off('open', onOpen); reject(err) }
+    stream.once('open', onOpen)
+    stream.once('error', onError)
+  })
+  return stream
+}
+
 export async function startLogStream(packageName: string, level: 'error' | 'warn' | 'info' | 'debug' = 'error', deviceId?: string, sessionId: string = 'default') {
-  try {
-    const pidOutput = await execAdb(['shell', 'pidof', packageName], deviceId).catch(() => '')
-    const pid = (pidOutput || '').trim()
-    if (!pid) return { success: false, error: 'app_not_running' }
+  return serializeAndroidLogSession(sessionId, async () => {
+    if (isAndroidLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
+    try {
+      const pidOutput = await execAdb(['shell', 'pidof', packageName], deviceId).catch(() => '')
+      const pid = (pidOutput || '').trim()
+      if (!pid) return { success: false, error: 'app_not_running' }
+      if (isAndroidLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
 
-    const levelMap: Record<string, string> = { error: '*:E', warn: '*:W', info: '*:I', debug: '*:D' }
-    const filter = levelMap[level] || levelMap['error']
+      const levelMap: Record<string, string> = { error: '*:E', warn: '*:W', info: '*:I', debug: '*:D' }
+      const filter = levelMap[level] || levelMap['error']
 
-    const existing = activeLogStreams.get(sessionId)
-    if (existing) {
-      await terminateStreamProcess(existing)
-      activeLogStreams.delete(sessionId)
-    }
-    endedLogStreams.delete(sessionId)
+      const existing = activeLogStreams.get(sessionId)
+      if (existing) {
+        await terminateStreamProcess(existing)
+        if (activeLogStreams.get(sessionId) === existing) activeLogStreams.delete(sessionId)
+      }
+      if (isAndroidLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
+      endedLogStreams.delete(sessionId)
 
-    const args = [...(deviceId ? ['-s', deviceId] : []), 'logcat', `--pid=${pid}`, filter]
-    const proc = spawn(getAdbCmd(), args)
-
-    const tmpDir = process.env.TMPDIR || '/tmp'
-    const file = path.join(tmpDir, `mobile-debug-log-${sessionId}.ndjson`)
-    const stream = createWriteStream(file, { flags: 'w' })
-    const device = { platform: 'android' as const, id: deviceId ?? '' }
-    const entry: ActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
-
-    proc.stdout.on('data', (chunk) => {
-      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
-      for (const l of lines) stream.write(JSON.stringify(parseLogLine(l)) + '\n')
-    })
-
-    proc.stderr.on('data', (chunk) => {
-      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
-      for (const l of lines) stream.write(JSON.stringify({ timestamp: '', level: 'E', tag: 'adb', message: l }) + '\n')
-    })
-
-    entry.closed = new Promise<void>(resolve => {
-      proc.once('close', () => {
+      const tmpDir = process.env.TMPDIR || '/tmp'
+      const file = path.join(tmpDir, `mobile-debug-log-${sessionId}.ndjson`)
+      const stream = await openTruncatedStream(file)
+      ownedAndroidLogFiles.add(file)
+      if (isAndroidLogStreamsClosing()) {
         stream.end()
-        if (activeLogStreams.get(sessionId)?.proc === proc) {
-          activeLogStreams.delete(sessionId)
-          recordEndedLogStream(sessionId, { status: entry.stopping ? 'stopped' : 'exited', file, device })
-        }
-        resolve()
-      })
-      proc.once('error', () => resolve())
-    })
+        await fsPromises.unlink(file).catch(() => undefined)
+        ownedAndroidLogFiles.delete(file)
+        return { success: false, error: 'server_shutting_down' }
+      }
 
-    activeLogStreams.set(sessionId, entry)
-    return { success: true, stream_started: true, stream_status: 'active' as const }
-  } catch (e) {
-    return { success: false, error: e instanceof Error ? e.message : String(e) }
-  }
+      const args = [...(deviceId ? ['-s', deviceId] : []), 'logcat', `--pid=${pid}`, filter]
+      const proc = spawn(getAdbCmd(), args)
+      const device = { platform: 'android' as const, id: deviceId ?? '' }
+      const entry: ActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
+
+      proc.stdout.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+        for (const l of lines) stream.write(JSON.stringify(parseLogLine(l)) + '\n')
+      })
+
+      proc.stderr.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+        for (const l of lines) stream.write(JSON.stringify({ timestamp: '', level: 'E', tag: 'adb', message: l }) + '\n')
+      })
+
+      entry.closed = new Promise<void>(resolve => {
+        proc.once('close', () => {
+          stream.end()
+          if (activeLogStreams.get(sessionId)?.proc === proc) {
+            activeLogStreams.delete(sessionId)
+            recordEndedLogStream(sessionId, { status: entry.stopping ? 'stopped' : 'exited', file, device })
+          }
+          resolve()
+        })
+        proc.once('error', () => resolve())
+      })
+
+      activeLogStreams.set(sessionId, entry)
+      return { success: true, stream_started: true, stream_status: 'active' as const }
+    } catch (e) {
+      return { success: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
 }
 
 export async function stopLogStream(sessionId: string = 'default') {
-  const entry = activeLogStreams.get(sessionId)
-  if (!entry) {
-    const ended = endedLogStreams.get(sessionId)
-    return { success: true, stopped: false, stream_status: (ended ? 'stopped' : 'not_found') as 'stopped' | 'not_found' }
-  }
-  await terminateStreamProcess(entry)
-  activeLogStreams.delete(sessionId)
-  recordEndedLogStream(sessionId, { status: 'stopped', file: entry.file, device: entry.device })
-  return { success: true, stopped: true, stream_status: 'stopped' as const }
+  return serializeAndroidLogSession(sessionId, async () => {
+    const entry = activeLogStreams.get(sessionId)
+    if (!entry) {
+      const ended = endedLogStreams.get(sessionId)
+      return { success: true, stopped: false, stream_status: (ended ? 'stopped' : 'not_found') as 'stopped' | 'not_found' }
+    }
+    await terminateStreamProcess(entry)
+    if (activeLogStreams.get(sessionId) === entry) activeLogStreams.delete(sessionId)
+    recordEndedLogStream(sessionId, { status: 'stopped', file: entry.file, device: entry.device })
+    return { success: true, stopped: true, stream_status: 'stopped' as const }
+  })
 }
 
-export async function shutdownAndroidLogStreams() {
-  const files = new Set<string>()
+export async function shutdownAndroidLogStreams(options: { finalExit?: boolean } = {}) {
+  if (options.finalExit) markAndroidLogStreamsClosing()
+  await drainAndroidLogSessionQueues()
+  const files = new Set<string>(ownedAndroidLogFiles)
+  ownedAndroidLogFiles.clear()
   const active = [...activeLogStreams.entries()]
   activeLogStreams.clear()
   for (const [, entry] of active) {

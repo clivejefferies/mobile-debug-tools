@@ -64,7 +64,7 @@ The response is additive: the existing flat fields remain available, and the nes
 
 Checks performed (fast, best-effort):
 - ADB availability and version (adb --version)
-- Connected Android devices (`adb devices -l`), per-target ADB states (`android.devices`: `id`, `state`, `adbState`, `simulator`), and configured AVDs (`android.avds`: `available`, `configured`, `runningSerials` via `emulator -list-avds`)
+- Connected Android devices (`adb devices -l`), per-target ADB states (`android.devices`: `id`, `state`, `adbState`, `simulator`), and configured AVDs (`android.avds`: `available`, `configured`, `runningSerials` via `emulator -list-avds`, where `runningSerials` is `null` if `adb devices -l` discovery failed)
 - Log access probe (`adb logcat -d -t 1`, scoped with `-s` when multiple Android targets are listed)
 - Android environment variables and discovery order (`ADB_PATH`, then `ANDROID_SDK_ROOT`/`ANDROID_HOME`, then `PATH`; `EMULATOR_PATH` optional for AVD discovery)
 - Optional: app installation check if MCP_TARGET_PACKAGE/MCP_TARGET_APP_ID is set (pm path)
@@ -95,12 +95,12 @@ Recommended setup patterns:
 
 After an interruption where an emulator or test session may have disappeared:
 
-1. **Rediscover before acting**: Call `get_system_status` and `list_devices` (`platform: "android"`, optional `appId`) to distinguish:
+1. **Rediscover before acting**: Call `get_system_status` and `list_devices` (`platform: "android"`, optional `appId`) for device and AVD status, and inspect active sessions with their session-owning tools (`read_log_stream` for `stream_status`, `get_debugger_state`, `get_system_trace_status`, and `get_interaction_diagnostics`) to distinguish:
    - **Online targets**: `state: "device"` in `list_devices` / `state: "connected"` in `android.devices`.
-   - **Offline or unauthorized targets**: `state: "offline"` / `"unauthorized"` (excluded from auto-selection; targeting them explicitly fails until online).
-   - **Stopped emulator with retained AVD**: `android.avds.runningSerials` lacks the emulator serial while `android.avds.configured` lists the AVD on disk.
-   - **Deleted disposable AVD**: `android.avds.available: true` and the AVD is absent from `android.avds.configured`.
-   - **Lost MCP sessions/handles**: Prior `elementId` (`STALE_REFERENCE`), `snapshot_session_id` (`SNAPSHOT_SESSION_MISMATCH`), `interactionDiagnostics` (`SESSION_MISMATCH`), `debugSessionId` (`DEBUGGER_NOT_FOUND` / `DEBUGGER_DISCONNECTED`), `traceId` (`TRACE_NOT_FOUND`), and non-`active` `log_stream` sessions (`stream_status` is `exited`, `stopped`, `untracked`, or `not_found`) are unrecoverable across restarts and cannot be resumed automatically.
+   - **Offline, unauthorized, or no-permissions targets**: `state: "offline"` / `"unauthorized"` / `"no permissions"` (excluded from auto-selection; targeting them explicitly fails until online).
+   - **Stopped emulator with retained AVD**: `android.avds.runningSerials !== null` (confirming `adb devices -l` discovery succeeded), `android.avds.configured` lists the intended AVD on disk, and no running emulator instance owns that AVD name (`runningSerials` lists ADB serials rather than AVD names, and an AVD restarted on another port changes serial; when `runningSerials === null`, treat emulator state as unknown and retry discovery before restarting).
+   - **Deleted disposable AVD vs unknown AVD inventory**: `android.avds.available: true` with the intended AVD absent from `android.avds.configured` indicates that AVD is absent on disk; `android.avds.available: false` (`configured: []`) means AVD inventory is unknown, not deleted.
+   - **Lost MCP sessions/handles**: Prior `elementId` (`STALE_REFERENCE`), `snapshot_session_id` (`PRECONDITION_UNAVAILABLE` with `condition.reason: "SESSION_MISMATCH"`), `interactionDiagnostics` (`SESSION_MISMATCH`), `debugSessionId` (`DEBUGGER_NOT_FOUND` / `DEBUGGER_DISCONNECTED`), `traceId` (`TRACE_NOT_FOUND`), and non-`active` `log_stream` sessions (`stream_status` is `exited`, `stopped`, `untracked`, or `not_found`) are unrecoverable across restarts and cannot be resumed automatically.
 2. **Pin the intended `deviceId`**: If an emulator stopped while a physical phone remains attached, omitting `deviceId` would select the remaining online phone. Always pass the intended `deviceId` explicitly (and leave unrelated emulators, physical devices, and user-owned sessions untouched).
 3. **Restart only required owned resources**: If your owned test AVD is stopped on disk, boot only that AVD externally (for example `emulator -avd <name> -port 5554 -no-window -no-snapshot-save`), wait for `adb` state `device`, and start fresh MCP observation/debugger/trace/log-stream sessions as needed.
 4. **Capture fresh app-state evidence**: Call `get_ui_tree`, `capture_screenshot`, or `get_app_readiness` on the pinned `deviceId` before launching or interacting. Never automatically replay a pre-interruption tap or journey step whose delivery outcome is unknown.

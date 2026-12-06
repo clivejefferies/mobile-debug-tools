@@ -2,7 +2,7 @@ import { probeInstallation, validAppId, type AppInstallation } from '../utils/ap
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { ensureAdbAvailable } from '../utils/android/utils.js'
+import { ensureAdbAvailable, parseAdbDeviceLine } from '../utils/android/utils.js'
 import type { AvdInventory } from './model.js'
 
 export interface AndroidTargetEntry {
@@ -18,12 +18,13 @@ export async function checkAndroid() {
   let adbVersion = ''
   let devices = 0
   let deviceStates = ''
+  let deviceDiscoverySucceeded = false
   let logsAvailable = false
   let envValid = false
   let appInstalled: boolean | undefined = undefined
   let appInstallations: AppInstallation[] = []
   let targets: AndroidTargetEntry[] = []
-  let avds: AvdInventory = { available: false, configured: [], runningSerials: [] }
+  let avds: AvdInventory = { available: false, configured: [], runningSerials: null }
 
   try {
     const adbCheck = ensureAdbAvailable()
@@ -32,12 +33,15 @@ export async function checkAndroid() {
     adbVersion = (adbCheck.version || '').toString().split('\n')[0]
     if (!adbAvailable) issues.push('ADB not available')
 
-    try {
-      const out = execFileSync(adbCmd, ['devices', '-l'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
-      const state = parseDevices(out, issues)
-      targets = state.targets
-      devices = state.devices; deviceStates = state.deviceStates
-    } catch (e: unknown) { console.debug('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
+    if (adbAvailable) {
+      try {
+        const out = execFileSync(adbCmd, ['devices', '-l'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+        const state = parseDevices(out, issues)
+        targets = state.targets
+        devices = state.devices; deviceStates = state.deviceStates
+        deviceDiscoverySucceeded = true
+      } catch (e: unknown) { console.debug('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
+    }
 
     if (adbAvailable) logsAvailable = probeAndroidLogAccess(adbCmd, targets, issues)
 
@@ -45,7 +49,7 @@ export async function checkAndroid() {
     envValid = !!sdkRoot || (adbAvailable === true && !!(adbCheck.adbCmd && adbCheck.adbCmd !== 'adb'))
     if (!envValid) issues.push('ANDROID_SDK_ROOT/ANDROID_HOME missing and adb not found in PATH')
 
-    avds = probeAndroidAvds(adbCmd, sdkRoot, targets)
+    avds = probeAndroidAvds(adbCmd, sdkRoot, targets, deviceDiscoverySucceeded)
 
     const pkg = process.env.MCP_TARGET_PACKAGE || process.env.MCP_TARGET_APP_ID
     appInstallations = await Promise.all(targets.map(target => probeInstallation(adbCmd, target.id, pkg, 'android-current-user', adbAvailable && target.available)))
@@ -53,7 +57,7 @@ export async function checkAndroid() {
     appInstalled = installationSummary(appInstallations)
   } catch (e: unknown) { console.debug('[get_system_status] adb availability check failed: ' + String(e)); issues.push('ADB check failed') }
 
-  return { adbAvailable, adbVersion, devices, deviceStates, logsAvailable, envValid, appInstalled, appInstallations, targets, avds, issues }
+  return { adbAvailable, adbVersion, devices, deviceStates, deviceDiscoverySucceeded, logsAvailable, envValid, appInstalled, appInstallations, targets, avds, issues }
 }
 
 function probeAndroidLogAccess(adbCmd: string, targets: AndroidTargetEntry[], issues: string[]): boolean {
@@ -63,7 +67,7 @@ function probeAndroidLogAccess(adbCmd: string, targets: AndroidTargetEntry[], is
   for (const candidate of onlineTargets) {
     try {
       const logArgs = targets.length > 1 ? ['-s', candidate.id, 'logcat', '-d', '-t', '1'] : ['logcat', '-d', '-t', '1']
-      const out = execFileSync(adbCmd, logArgs, { encoding: 'utf8', timeout: 2500, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+      const out = execFileSync(adbCmd, logArgs, { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
       if (out) return true
     } catch (e: unknown) { lastError = e }
   }
@@ -73,17 +77,13 @@ function probeAndroidLogAccess(adbCmd: string, targets: AndroidTargetEntry[], is
 }
 
 function parseDevices(out: string, issues: string[]) {
-  const lines = out.split('\n').map(l => l.trim()).filter(Boolean)
-  const deviceLines = lines.filter(l => !l.startsWith('List of devices') && !l.startsWith('*'))
   const stateCounts: Record<string, number> = {}
   const targets: AndroidTargetEntry[] = []
-  for (const l of deviceLines) {
-    const parts = l.split(/\s+/)
-    const id = parts[0] || ''
-    const adbState = parts[1] || ''
-    if (!id) continue
-    stateCounts[adbState] = (stateCounts[adbState] || 0) + 1
-    targets.push({ id, adbState, available: adbState === 'device', simulator: /^emulator-\d+$/.test(id) || /\bproduct:sdk\b/i.test(l) })
+  for (const line of out.split('\n')) {
+    const parsed = parseAdbDeviceLine(line)
+    if (!parsed) continue
+    stateCounts[parsed.adbState] = (stateCounts[parsed.adbState] || 0) + 1
+    targets.push({ id: parsed.serial, adbState: parsed.adbState, available: parsed.adbState === 'device', simulator: parsed.isEmulatorSerial })
   }
   const devices = targets.length
   const parts = Object.entries(stateCounts).map(([k, v]) => `${v} ${k}`)
@@ -91,11 +91,12 @@ function parseDevices(out: string, issues: string[]) {
   if (devices === 0) issues.push('No Android devices connected')
   if (stateCounts['unauthorized']) issues.push(`${stateCounts['unauthorized']} device(s) unauthorized`)
   if (stateCounts['offline']) issues.push(`${stateCounts['offline']} device(s) offline`)
+  if (stateCounts['no permissions']) issues.push(`${stateCounts['no permissions']} device(s) no permissions`)
   return { devices, deviceStates, targets }
 }
 
-function probeAndroidAvds(adbCmd: string, sdkRoot: string | undefined, targets: AndroidTargetEntry[]): AvdInventory {
-  const runningSerials = targets.filter(target => target.simulator).map(target => target.id)
+function probeAndroidAvds(adbCmd: string, sdkRoot: string | undefined, targets: AndroidTargetEntry[], deviceDiscoverySucceeded: boolean): AvdInventory {
+  const runningSerials = deviceDiscoverySucceeded ? targets.filter(target => target.simulator).map(target => target.id) : null
   const exe = process.platform === 'win32' ? 'emulator.exe' : 'emulator'
   const explicit = process.env.EMULATOR_PATH
   const candidates = explicit !== undefined

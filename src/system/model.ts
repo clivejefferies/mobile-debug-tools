@@ -34,7 +34,7 @@ export interface CapabilityEntry {
 export interface AvdInventory {
   available: boolean
   configured: string[]
-  runningSerials: string[]
+  runningSerials: string[] | null
 }
 
 export interface PlatformEntry {

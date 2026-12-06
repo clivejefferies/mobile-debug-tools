@@ -28,6 +28,29 @@ export interface IOSEndedLogStreamEntry {
 
 export const iosActiveLogStreams: Map<string, IOSActiveLogStreamEntry> = new Map()
 export const iosEndedLogStreams: Map<string, IOSEndedLogStreamEntry> = new Map()
+export const ownedIOSLogFiles: Set<string> = new Set()
+const iosSessionQueues: Map<string, Promise<unknown>> = new Map()
+let iosLogStreamsClosing = false
+
+export function isIOSLogStreamsClosing() { return iosLogStreamsClosing }
+export function markIOSLogStreamsClosing() { iosLogStreamsClosing = true }
+
+export function serializeIOSLogSession<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+  const prev = iosSessionQueues.get(sessionId) ?? Promise.resolve()
+  const next = prev.then(operation)
+  const tracked = next.then(() => undefined, () => undefined)
+  iosSessionQueues.set(sessionId, tracked)
+  void tracked.finally(() => {
+    if (iosSessionQueues.get(sessionId) === tracked) iosSessionQueues.delete(sessionId)
+  })
+  return next
+}
+
+export async function drainIOSLogSessionQueues() {
+  while (iosSessionQueues.size > 0) {
+    await Promise.allSettled([...iosSessionQueues.values()])
+  }
+}
 
 export function recordEndedIOSLogStream(sessionId: string, entry: IOSEndedLogStreamEntry) {
   iosEndedLogStreams.delete(sessionId)

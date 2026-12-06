@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { buildFixture } from '../../../fixtures/latency-journey-app/build.js'
 import { BenchmarkSession, UnsafeMeasurement } from './end-to-end-session.js'
 import { cleanupFixture, command, environment, fixturePresent, treeHash } from './end-to-end-environment.js'
-import { summarizeAttempts, observationOverhead, type Attempt } from './end-to-end-report.js'
+import { summarizeAttempts, observationOverhead, resolveCleanupFailure, type Attempt } from './end-to-end-report.js'
 
 const deviceId = process.env.LATENCY_DEVICE_ID
 if (!deviceId || !deviceId.startsWith('emulator-')) throw new Error('Set LATENCY_DEVICE_ID to an explicit Android emulator serial')
@@ -138,10 +138,7 @@ async function main() {
       cleanup.fixture = true
     } catch { cleanup.fixture = false }
     if (!cleanup.server || !cleanup.fixture || interrupted || attempts.some(value => !value.success)) process.exitCode = 1
-    if (!cleanup.server || !cleanup.fixture) {
-      cleanupError = 'CLEANUP_FAILED'
-      fatal ??= 'CLEANUP_FAILED'
-    }
+    ;({ fatal, cleanupError } = resolveCleanupFailure(fatal, cleanup))
     if (metadata) {
       sourceStable = metadata.source_sha256 === treeHash('src') && metadata.build_sha256 === treeHash('dist') && metadata.harness_sha256 === treeHash('test/device/automated/latency')
       if (!sourceStable) { fatal = 'MEASURED_SOURCE_CHANGED'; process.exitCode = 1 }

@@ -47,7 +47,7 @@ export class iOSObserve {
 
   private async collectGetScreenFingerprint(deviceId: string = 'booted'): Promise<{ fingerprint: string | null; activity?: string; error?: string; captured_at_ms?: number }> { return collectGetScreenFingerprint(this, deviceId) }
 
-  async startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; error?: string }> { return startLogStream(bundleId, deviceId, sessionId) }
+  async startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; stream_status?: 'active'; error?: string }> { return startLogStream(bundleId, deviceId, sessionId) }
 
   async stopLogStream(sessionId: string = 'default') { return stopLogStream(sessionId) }
 

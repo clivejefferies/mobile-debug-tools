@@ -118,8 +118,8 @@ export class ToolsObserve {
     return await observe.stopLogStream(sid)
   }
 
-  static async shutdownLogStreams() {
-    await Promise.allSettled([shutdownAndroidLogStreams(), shutdownIOSLogStreams()])
+  static async shutdownLogStreams(options: { finalExit?: boolean } = {}) {
+    await Promise.allSettled([shutdownAndroidLogStreams(options), shutdownIOSLogStreams(options)])
   }
 
   static async captureScreenshotHandler({ platform, deviceId }: { platform?: 'android' | 'ios', deviceId?: string }) {

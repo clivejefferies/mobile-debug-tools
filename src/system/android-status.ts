@@ -14,7 +14,7 @@ export function buildAndroidPlatform(android: Awaited<ReturnType<typeof checkAnd
   )
 
   const adbAvailable = !!android.adbAvailable
-  const deviceIssues = android.issues.filter((issue) => /unauthorized|offline|No Android devices connected/i.test(issue))
+  const deviceIssues = android.issues.filter((issue) => /unauthorized|offline|no permissions|Failed to list Android devices|No Android devices connected/i.test(issue))
   const { envFailure, adbFailure, deviceFailure, diagnosticFailures } = androidFailures(android, adbAvailable, adbDiscovery)
   const status: PlatformStatus = !hostSupported
     ? 'unsupported'
@@ -83,7 +83,7 @@ function androidFailures(android: Awaited<ReturnType<typeof checkAndroid>>, adbA
   const avdHint = android.avds.configured.length > 0
     ? `Configured AVD(s) retained on disk (${android.avds.configured.join(', ')}); boot the intended AVD or connect a device, then re-run adb devices.`
     : 'Start an emulator or connect a device, then re-run adb devices.'
-  const deviceFailure = adbAvailable && android.devices === 0
+  const deviceFailure = adbAvailable && android.deviceDiscoverySucceeded && android.devices === 0
     ? makeFailure('DEVICE_NOT_FOUND', 'android', 'No Android devices or emulators are connected.', {
       tool: 'adb',
       searchedLocations: ['adb devices -l'],
@@ -91,7 +91,15 @@ function androidFailures(android: Awaited<ReturnType<typeof checkAndroid>>, adbA
       rawVersion: android.adbVersion || null,
       remediation: [avdHint]
     })
-    : null
+    : adbAvailable && !android.deviceDiscoverySucceeded
+      ? makeFailure('DEVICE_DISCOVERY_FAILED', 'android', 'Android device discovery failed.', {
+        tool: 'adb',
+        searchedLocations: ['adb devices -l'],
+        selectedProvider: 'adb',
+        rawVersion: android.adbVersion || null,
+        remediation: ['Retry adb devices -l to confirm connected devices and running emulators before restarting any AVD.']
+      })
+      : null
 
   const diagnosticFailures = [adbFailure, envFailure, deviceFailure].filter((value): value is DiagnosticFailure => value !== null)
 

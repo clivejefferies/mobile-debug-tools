@@ -79,19 +79,21 @@ export async function findApk(dir: string): Promise<string | undefined> {
   return undefined
 }
 
+export function parseAdbDeviceLine(line: string): { serial: string; adbState: string; isEmulatorSerial: boolean } | null {
+  const trimmed = line.trim()
+  if (!trimmed || trimmed.startsWith('List of devices') || trimmed.startsWith('*')) return null
+  const match = trimmed.match(/^(\S+)\s+(no permissions(?:\s*\([^)]*\))?|\S+)/i)
+  if (!match) return null
+  const serial = match[1]
+  const adbState = /^no permissions\b/i.test(match[2]) ? 'no permissions' : match[2]
+  const isEmulatorSerial = /^emulator-\d+$/.test(serial) || /\bproduct:sdk(?:_|\b)/i.test(trimmed)
+  return { serial, adbState, isEmulatorSerial }
+}
+
 export async function listAndroidDevices(appId?: string, targetDeviceId?: string): Promise<DeviceInfo[]> {
   try {
     const devicesOutput = await execAdb(['devices', '-l'])
-    const lines = devicesOutput.split('\n').map(l => l.trim()).filter(Boolean)
-    // Skip header/daemon lines if present
-    const deviceLines = lines.filter(l => !l.startsWith('List of devices') && !l.startsWith('*'))
-    const parsed = deviceLines.map(line => {
-      const parts = line.split(/\s+/)
-      const serial = parts[0] || ''
-      const adbState = parts[1] || ''
-      const isEmulatorSerial = /^emulator-\d+$/.test(serial) || /\bproduct:sdk\b/i.test(line)
-      return { serial, adbState, isEmulatorSerial }
-    }).filter(entry => Boolean(entry.serial))
+    const parsed = devicesOutput.split('\n').map(parseAdbDeviceLine).filter((entry): entry is NonNullable<typeof entry> => entry !== null)
 
     const infos = await Promise.all(parsed.map(async ({ serial, adbState, isEmulatorSerial }) => {
       if (targetDeviceId && serial !== targetDeviceId) {

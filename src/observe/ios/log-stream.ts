@@ -5,7 +5,17 @@ import { getXcrunCmd } from "../../utils/ios/utils.js"
 import { createWriteStream, promises as fsPromises } from 'fs'
 import path from 'path'
 import { parseLogLine } from '../../utils/android/utils.js'
-import { iosActiveLogStreams, iosEndedLogStreams, recordEndedIOSLogStream, type IOSActiveLogStreamEntry } from './context.js'
+import {
+  drainIOSLogSessionQueues,
+  iosActiveLogStreams,
+  iosEndedLogStreams,
+  isIOSLogStreamsClosing,
+  markIOSLogStreamsClosing,
+  ownedIOSLogFiles,
+  recordEndedIOSLogStream,
+  serializeIOSLogSession,
+  type IOSActiveLogStreamEntry
+} from './context.js'
 
 async function terminateIOSStreamProcess(entry: IOSActiveLogStreamEntry) {
   entry.stopping = true
@@ -20,70 +30,97 @@ async function terminateIOSStreamProcess(entry: IOSActiveLogStreamEntry) {
   try { entry.stream?.end() } catch { /* ignore */ }
 }
 
+async function openTruncatedIOSStream(file: string): Promise<import('node:fs').WriteStream> {
+  const stream = createWriteStream(file, { flags: 'w' })
+  await new Promise<void>((resolve, reject) => {
+    const onOpen = () => { stream.off('error', onError); resolve() }
+    const onError = (err: Error) => { stream.off('open', onOpen); reject(err) }
+    stream.once('open', onOpen)
+    stream.once('error', onError)
+  })
+  return stream
+}
+
 export async function startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; stream_status?: 'active'; error?: string }> {
-  try {
-    const simple = bundleId.split('.').pop() || bundleId
-    const predicate = `process == "${simple}" or process == "${bundleId}" or subsystem contains "${bundleId}"`
+  return serializeIOSLogSession(sessionId, async () => {
+    if (isIOSLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
+    try {
+      const simple = bundleId.split('.').pop() || bundleId
+      const predicate = `process == "${simple}" or process == "${bundleId}" or subsystem contains "${bundleId}"`
 
-    const existing = iosActiveLogStreams.get(sessionId)
-    if (existing) {
-      await terminateIOSStreamProcess(existing)
-      iosActiveLogStreams.delete(sessionId)
-    }
-    iosEndedLogStreams.delete(sessionId)
+      const existing = iosActiveLogStreams.get(sessionId)
+      if (existing) {
+        await terminateIOSStreamProcess(existing)
+        if (iosActiveLogStreams.get(sessionId) === existing) iosActiveLogStreams.delete(sessionId)
+      }
+      if (isIOSLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
+      iosEndedLogStreams.delete(sessionId)
 
-    const args = ['simctl', 'spawn', deviceId, 'log', 'stream', '--style', 'syslog', '--predicate', predicate]
-    const proc = spawn(getXcrunCmd(), args)
-
-    const tmpDir = process.env.TMPDIR || '/tmp'
-    const file = path.join(tmpDir, `mobile-debug-ios-log-${sessionId}.ndjson`)
-    const stream = createWriteStream(file, { flags: 'w' })
-    const device = { platform: 'ios' as const, id: deviceId ?? '' }
-    const entry: IOSActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
-
-    proc.stdout.on('data', (chunk) => {
-      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
-      for (const l of lines) stream.write(JSON.stringify(parseLogLine(l)) + '\n')
-    })
-
-    proc.stderr.on('data', (chunk) => {
-      const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
-      for (const l of lines) stream.write(JSON.stringify({ timestamp: '', level: 'E', tag: 'xcrun', message: l }) + '\n')
-    })
-
-    entry.closed = new Promise<void>(resolve => {
-      proc.once('close', () => {
+      const tmpDir = process.env.TMPDIR || '/tmp'
+      const file = path.join(tmpDir, `mobile-debug-ios-log-${sessionId}.ndjson`)
+      const stream = await openTruncatedIOSStream(file)
+      ownedIOSLogFiles.add(file)
+      if (isIOSLogStreamsClosing()) {
         stream.end()
-        if (iosActiveLogStreams.get(sessionId)?.proc === proc) {
-          iosActiveLogStreams.delete(sessionId)
-          recordEndedIOSLogStream(sessionId, { status: entry.stopping ? 'stopped' : 'exited', file, device })
-        }
-        resolve()
-      })
-      proc.once('error', () => resolve())
-    })
+        await fsPromises.unlink(file).catch(() => undefined)
+        ownedIOSLogFiles.delete(file)
+        return { success: false, error: 'server_shutting_down' }
+      }
 
-    iosActiveLogStreams.set(sessionId, entry)
-    return { success: true, stream_started: true, stream_status: 'active' }
-  } catch {
-    return { success: false, error: 'log_stream_start_failed' }
-  }
+      const args = ['simctl', 'spawn', deviceId, 'log', 'stream', '--style', 'syslog', '--predicate', predicate]
+      const proc = spawn(getXcrunCmd(), args)
+      const device = { platform: 'ios' as const, id: deviceId ?? '' }
+      const entry: IOSActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
+
+      proc.stdout.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+        for (const l of lines) stream.write(JSON.stringify(parseLogLine(l)) + '\n')
+      })
+
+      proc.stderr.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/).filter(Boolean)
+        for (const l of lines) stream.write(JSON.stringify({ timestamp: '', level: 'E', tag: 'xcrun', message: l }) + '\n')
+      })
+
+      entry.closed = new Promise<void>(resolve => {
+        proc.once('close', () => {
+          stream.end()
+          if (iosActiveLogStreams.get(sessionId)?.proc === proc) {
+            iosActiveLogStreams.delete(sessionId)
+            recordEndedIOSLogStream(sessionId, { status: entry.stopping ? 'stopped' : 'exited', file, device })
+          }
+          resolve()
+        })
+        proc.once('error', () => resolve())
+      })
+
+      iosActiveLogStreams.set(sessionId, entry)
+      return { success: true, stream_started: true, stream_status: 'active' }
+    } catch {
+      return { success: false, error: 'log_stream_start_failed' }
+    }
+  })
 }
 
 export async function stopLogStream(sessionId: string = 'default'): Promise<{ success: boolean; stopped: boolean; stream_status: 'stopped' | 'not_found' }> {
-  const entry = iosActiveLogStreams.get(sessionId)
-  if (!entry) {
-    const ended = iosEndedLogStreams.get(sessionId)
-    return { success: true, stopped: false, stream_status: ended ? 'stopped' : 'not_found' }
-  }
-  await terminateIOSStreamProcess(entry)
-  iosActiveLogStreams.delete(sessionId)
-  recordEndedIOSLogStream(sessionId, { status: 'stopped', file: entry.file, device: entry.device })
-  return { success: true, stopped: true, stream_status: 'stopped' }
+  return serializeIOSLogSession(sessionId, async () => {
+    const entry = iosActiveLogStreams.get(sessionId)
+    if (!entry) {
+      const ended = iosEndedLogStreams.get(sessionId)
+      return { success: true, stopped: false, stream_status: ended ? 'stopped' : 'not_found' }
+    }
+    await terminateIOSStreamProcess(entry)
+    if (iosActiveLogStreams.get(sessionId) === entry) iosActiveLogStreams.delete(sessionId)
+    recordEndedIOSLogStream(sessionId, { status: 'stopped', file: entry.file, device: entry.device })
+    return { success: true, stopped: true, stream_status: 'stopped' }
+  })
 }
 
-export async function shutdownIOSLogStreams() {
-  const files = new Set<string>()
+export async function shutdownIOSLogStreams(options: { finalExit?: boolean } = {}) {
+  if (options.finalExit) markIOSLogStreamsClosing()
+  await drainIOSLogSessionQueues()
+  const files = new Set<string>(ownedIOSLogFiles)
+  ownedIOSLogFiles.clear()
   const active = [...iosActiveLogStreams.entries()]
   iosActiveLogStreams.clear()
   for (const [, entry] of active) {
