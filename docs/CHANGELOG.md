@@ -9,6 +9,30 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
 ## [Unreleased]
+<<<<<<< Updated upstream
+=======
+
+- Add the `opencode-mobile-debug-tools` OpenCode V2 agent plugin, which
+  registers the pinned `mobile-debug-mcp` server and the shared usage skill.
+
+## [0.38.0]
+
+- Updated the agent plugin to `0.0.8`, pinned to MCP `0.38.0`.
+
+- Reject ambiguous multi-device Android calls (`Multiple matching devices found`)
+  when `deviceId` is omitted and multiple candidates remain after filtering, scope
+  `adb` `getprop`/install discovery to the requested `deviceId` while preserving
+  multi-device snapshot histories, reuse resolved `DeviceInfo` metadata, overlap
+  `wm size` with Attempt 1 of `uiautomator dump`, and pin resolved devices across
+  wait polls.
+- Bound standalone `wait_for_ui`, `wait_for_ui_change`, and `expect_element_visible`
+  acquisitions within `timeout_ms`, retain resolved `device` context, propagate
+  `ACTION_TIMEOUT` across Android discovery/tree helpers, preserve delivered
+  `verificationMode: "full"` actions as `verification.status: "unavailable"` when
+  post-action observation times out, distinguish unavailable/unstabilized UI waits
+  (`TIMEOUT`) from observed predicate mismatches (`ELEMENT_NOT_FOUND`), reset wait
+  stability on failed reads, and remove duplicate-tap retry guidance after dispatch.
+>>>>>>> Stashed changes
 
 - Stream Android accessibility dumps so a failed dump cannot replay
   the previous screen in snapshots, assertions, or element resolution.

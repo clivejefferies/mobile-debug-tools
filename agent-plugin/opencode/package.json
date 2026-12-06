@@ -1,0 +1,32 @@
+{
+  "name": "opencode-mobile-debug-tools",
+  "version": "0.0.1",
+  "description": "OpenCode V2 plugin that registers the Mobile Debug Tools MCP server and usage skill.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts",
+    "skills",
+    "server.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "opencode",
+    "mobile",
+    "android",
+    "ios",
+    "debugging",
+    "mcp"
+  ],
+  "author": {
+    "name": "mobile-debug-tools contributors"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/clivejefferies/mobile-debug-tools",
+  "engines": {
+    "node": ">=22"
+  }
+}

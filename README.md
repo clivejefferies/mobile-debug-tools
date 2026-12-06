@@ -148,6 +148,35 @@ Members install from Customize. See [Cursor's plugin guide](https://cursor.com/d
 
 <details>
 
+<summary>OpenCode</summary>
+
+OpenCode V2 can install the plugin directly from this repository:
+
+```bash
+opencode plugin add 'github:clivejefferies/mobile-debug-tools#main::path:agent-plugin/opencode'
+opencode plugin list
+```
+
+For a local checkout, add the plugin directory to `opencode.json(c)` from the
+repository root instead:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["./agent-plugin/opencode"]
+}
+```
+
+Start a new session and confirm the `mobile-debug-mcp` skill and MCP tools are
+available. The plugin registers the server and skill together; disable any
+separate registration of this MCP server. OpenCode V1 does not support this
+plugin API; use the [direct MCP configuration](#mcp-configuration) instead. See
+[OpenCode's plugin guide](https://opencode.ai/docs/build/plugins).
+
+</details>
+
+<details>
+
 <summary>Antigravity</summary>
 
 Install the [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli),
