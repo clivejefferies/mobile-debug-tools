@@ -8,6 +8,11 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [Unreleased]
+
+- Send server diagnostics to stderr so system-status, Java/Gradle discovery,
+  and other tool logging cannot corrupt the MCP JSON-RPC stdout stream.
+
 ## [0.38.0]
 
 - Updated the agent plugin to `0.0.8`, pinned to MCP `0.38.0`.

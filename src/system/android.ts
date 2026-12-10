@@ -27,14 +27,14 @@ export async function checkAndroid() {
       targets = out.split('\n').map(line => line.trim().split(/\s+/)).filter(parts => parts[0] && !['List', '*'].includes(parts[0])).map(parts => ({ id: parts[0], available: parts[1] === 'device' }))
       devices = state.devices; deviceStates = state.deviceStates
 
-    } catch (e: unknown) { console.debug('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
+    } catch (e: unknown) { console.error('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
 
     if (adbAvailable && devices > 0) {
       try {
         const lo = execSync(`${adbCmd} logcat -d -t 1`, { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
         logsAvailable = !!lo
         if (!logsAvailable) issues.push('Log access failed')
-      } catch (e: unknown) { logsAvailable = false; console.debug('[get_system_status] logcat check failed: ' + String(e)) }
+      } catch (e: unknown) { logsAvailable = false; console.error('[get_system_status] logcat check failed: ' + String(e)) }
     }
 
     const sdkRoot = process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME
@@ -45,7 +45,7 @@ export async function checkAndroid() {
     appInstallations = await Promise.all(targets.map(target => probeInstallation(adbCmd, target.id, pkg, 'android-current-user', adbAvailable && target.available)))
     reportInstallations(appInstallations, pkg, issues)
     appInstalled = installationSummary(appInstallations)
-  } catch (e: unknown) { console.debug('[get_system_status] adb availability check failed: ' + String(e)); issues.push('ADB check failed') }
+  } catch (e: unknown) { console.error('[get_system_status] adb availability check failed: ' + String(e)); issues.push('ADB check failed') }
 
   return { adbAvailable, adbVersion, devices, deviceStates, logsAvailable, envValid, appInstalled, appInstallations, issues }
 }

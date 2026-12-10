@@ -45,7 +45,7 @@ export async function getAndroidDeviceMetadata(appId: string, deviceId?: string)
         }
       } catch (e: unknown) {
         rethrowBudgetExpired(e)
-        console.debug('[getAndroidDeviceMetadata] error detecting single device: ' + String(e))
+        console.error('[getAndroidDeviceMetadata] error detecting single device: ' + String(e))
       }
     }
 
@@ -60,7 +60,7 @@ export async function getAndroidDeviceMetadata(appId: string, deviceId?: string)
     return { platform: 'android', id: resolvedDeviceId || 'default', osVersion, model, simulator }
   } catch (e: unknown) {
     rethrowBudgetExpired(e)
-    console.debug('[getAndroidDeviceMetadata] failed to gather metadata: ' + String(e))
+    console.error('[getAndroidDeviceMetadata] failed to gather metadata: ' + String(e))
     return { platform: 'android', id: deviceId || 'default', osVersion: '', model: '', simulator: false }
   }
 }
@@ -108,7 +108,7 @@ export async function listAndroidDevices(appId?: string, targetDeviceId?: string
     }))
 
     return infos
-  } catch (e: unknown) { rethrowBudgetExpired(e); console.debug('[listAndroidDevices] failed to list devices: ' + String(e)); return [] }
+  } catch (e: unknown) { rethrowBudgetExpired(e); console.error('[listAndroidDevices] failed to list devices: ' + String(e)); return [] }
 }
 
 export const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -120,6 +120,6 @@ export async function getScreenResolution(deviceId?: string): Promise<{ width: n
     if (match) {
       return { width: parseInt(match[1]), height: parseInt(match[2]) };
     }
-  } catch (e: unknown) { rethrowBudgetExpired(e); console.debug('[getScreenResolution] failed to detect screen resolution: ' + String(e)) }
+  } catch (e: unknown) { rethrowBudgetExpired(e); console.error('[getScreenResolution] failed to detect screen resolution: ' + String(e)) }
   return { width: 0, height: 0 };
 }

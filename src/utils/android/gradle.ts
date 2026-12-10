@@ -53,7 +53,7 @@ export async function prepareGradle(projectPath: string, envOverrides: GradleEnv
     if (adbPath && adbPath !== 'adb' && existsSync(adbPath)) {
       platformToolsDir = path.dirname(adbPath)
     }
-  } catch (e: unknown) { console.debug(`[prepareGradle] error resolving adbPath: ${String(e)}`) }
+  } catch (e: unknown) { console.error(`[prepareGradle] error resolving adbPath: ${String(e)}`) }
 
   const pathParts: string[] = []
   configureJava(env, gradleArgs, pathParts, detectedJavaHome, gradleCheck)
@@ -64,12 +64,12 @@ export async function prepareGradle(projectPath: string, envOverrides: GradleEnv
     env.PATH = `${pathParts.join(path.delimiter)}${path.delimiter}${env.PATH || ''}`
   }
 
-  try { delete env.SHELL } catch (e: unknown) { console.debug('[prepareGradle] failed to delete SHELL from env:', String(e)) }
+  try { delete env.SHELL } catch (e: unknown) { console.error('[prepareGradle] failed to delete SHELL from env:', String(e)) }
 
   const useWrapper = existsSync(gradlewPath)
   const spawnOpts: import('node:child_process').SpawnOptions = { cwd: projectPath, env }
   if (useWrapper) {
-    try { await fsPromises.chmod(gradlewPath, 0o755) } catch (e: unknown) { console.debug('[prepareGradle] chmod failed for gradlew:', String(e)) }
+    try { await fsPromises.chmod(gradlewPath, 0o755) } catch (e: unknown) { console.error('[prepareGradle] chmod failed for gradlew:', String(e)) }
     // Execute the wrapper directly without a shell to avoid shell tokenization of args (spaces in paths)
     spawnOpts.shell = false
   } else {
@@ -102,7 +102,7 @@ function configureJava(env: Record<string, string>, gradleArgs: string[], pathPa
       env.GRADLE_JAVA_HOME = p
     } else {
       // Invalid gradle java home detected: avoid passing it to Gradle and remove from spawn env
-      console.debug(`[prepareGradle] Invalid org.gradle.java.home detected (${gradleCheck.gradleJavaHome}); removing from spawn env to avoid Gradle error.`)
+      console.error(`[prepareGradle] Invalid org.gradle.java.home detected (${gradleCheck.gradleJavaHome}); removing from spawn env to avoid Gradle error.`)
       try { delete env.GRADLE_JAVA_HOME } catch { }
     }
   }

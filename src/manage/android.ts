@@ -72,7 +72,7 @@ export class AndroidManage {
           }
         }
       } catch (e) {
-        console.debug('[android-run] adb install failed, attempting push+pm fallback:', e instanceof Error ? e.message : String(e))
+        console.error('[android-run] adb install failed, attempting push+pm fallback:', e instanceof Error ? e.message : String(e))
       }
 
       const basename = path.basename(apkToInstall)
@@ -187,7 +187,7 @@ async function prepareInstallApk(apkPath: string): Promise<string> {
       if (env.JAVA_HOME !== detectedJavaHome) {
         env.JAVA_HOME = detectedJavaHome
         env.PATH = `${path.join(detectedJavaHome, 'bin')}${path.delimiter}${env.PATH || ''}`
-        console.debug('[android-run] Overriding JAVA_HOME with detected path:', detectedJavaHome)
+        console.error('[android-run] Overriding JAVA_HOME with detected path:', detectedJavaHome)
       }
     }
     try { delete env.SHELL } catch { }
