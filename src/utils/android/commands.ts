@@ -8,11 +8,11 @@ export function findInPath(cmd: string): string | null {
     // prefer command -v for POSIX
     const res = spawnSync('command', ['-v', cmd], { encoding: 'utf8' })
     if (res.status === 0 && res.stdout) return res.stdout.trim()
-  } catch (e: unknown) { console.debug(`[findInPath] command -v ${cmd} failed: ${String(e)}`) }
+  } catch (e: unknown) { console.error(`[findInPath] command -v ${cmd} failed: ${String(e)}`) }
   try {
     const res = spawnSync('which', [cmd], { encoding: 'utf8' })
     if (res.status === 0 && res.stdout) return res.stdout.trim()
-  } catch (e: unknown) { console.debug(`[findInPath] which ${cmd} failed: ${String(e)}`) }
+  } catch (e: unknown) { console.error(`[findInPath] which ${cmd} failed: ${String(e)}`) }
   return null
 }
 

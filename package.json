@@ -1,6 +1,6 @@
 {
   "name": "mobile-debug-mcp",
-  "version": "0.38.0",
+  "version": "0.38.1",
   "description": "MCP server for mobile app debugging (Android + iOS), with focus on security and reliability",
   "type": "module",
   "bin": {
@@ -13,6 +13,7 @@
     "healthcheck": "tsx ./src/utils/cli/idb/check-idb.ts",
     "install-idb": "tsx ./src/utils/cli/idb/install-idb.ts",
     "preflight-ios": "tsx ./src/utils/cli/ios/preflight-ios.ts",
+    "pretest:unit": "npm run build",
     "test:unit": "tsx test/unit/index.ts",
     "test:integration": "npm run test:device",
     "test:device": "npm run build && tsx test/device/index.ts",

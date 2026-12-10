@@ -21,9 +21,9 @@ export async function checkIOS() {
           iosDevices = bootedMatches
         }
         if (iosDevices === 0) issues.push('No iOS simulators/devices booted')
-      } catch (e: unknown) { console.debug('[get_system_status] simctl list failed: ' + String(e)) }
-    } catch (e: unknown) { iosAvailable = false; console.debug('[get_system_status] xcrun --version failed: ' + String(e)) }
-  } catch (e: unknown) { console.debug('[get_system_status] xcrun check failed: ' + String(e)) }
+      } catch (e: unknown) { console.error('[get_system_status] simctl list failed: ' + String(e)) }
+    } catch (e: unknown) { iosAvailable = false; console.error('[get_system_status] xcrun --version failed: ' + String(e)) }
+  } catch (e: unknown) { console.error('[get_system_status] xcrun check failed: ' + String(e)) }
   return { iosAvailable, iosDevices, issues }
 }
 

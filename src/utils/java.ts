@@ -18,11 +18,11 @@ function javaVersionOf(javaBin: string): string | undefined {
     // Java prints version to stderr traditionally
     const out = (res.stdout || '') + (res.stderr || '')
     return out || undefined
-  } catch (e: unknown) { console.debug('[javaVersionOf] java -version failed: ' + String(e)); return undefined }
+  } catch (e: unknown) { console.error('[javaVersionOf] java -version failed: ' + String(e)); return undefined }
 }
 
 export async function detectJavaHome(options: { quiet?: boolean } = {}): Promise<string | undefined> {
-  const debug = (...args: unknown[]) => { if (!options.quiet) console.debug(...args) }
+  const debug = (...args: unknown[]) => { if (!options.quiet) console.error(...args) }
   try {
     // 1) Honor explicit ANDROID_STUDIO_JDK env (highest priority)
     const envStudio = process.env.ANDROID_STUDIO_JDK || process.env.ANDROID_STUDIO_JBR
