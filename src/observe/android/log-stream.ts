@@ -46,6 +46,12 @@ async function openTruncatedStream(file: string): Promise<import('node:fs').Writ
   return stream
 }
 
+async function discardStreamFile(stream: import('node:fs').WriteStream, file: string) {
+  stream.end()
+  await finished(stream, { cleanup: true }).catch(() => undefined)
+  await fsPromises.unlink(file).then(() => ownedAndroidLogFiles.delete(file), () => undefined)
+}
+
 export async function startLogStream(packageName: string, level: 'error' | 'warn' | 'info' | 'debug' = 'error', deviceId?: string, sessionId: string = 'default') {
   return serializeAndroidLogSession(sessionId, async () => {
     if (isAndroidLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
@@ -68,14 +74,18 @@ export async function startLogStream(packageName: string, level: 'error' | 'warn
       const stream = await openTruncatedStream(file)
       ownedAndroidLogFiles.add(file)
       if (isAndroidLogStreamsClosing()) {
-        stream.end()
-        await fsPromises.unlink(file).catch(() => undefined)
-        ownedAndroidLogFiles.delete(file)
+        await discardStreamFile(stream, file)
         return { success: false, error: 'server_shutting_down' }
       }
 
       const args = [...(deviceId ? ['-s', deviceId] : []), 'logcat', `--pid=${pid}`, filter]
-      const proc = spawn(getAdbCmd(), args)
+      let proc
+      try {
+        proc = spawn(getAdbCmd(), args)
+      } catch {
+        await discardStreamFile(stream, file)
+        return { success: false, error: 'log_stream_start_failed' }
+      }
       const device = { platform: 'android' as const, id: deviceId ?? '' }
       const entry: ActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
 
@@ -104,8 +114,7 @@ export async function startLogStream(packageName: string, level: 'error' | 'warn
       const launched = await once(proc, 'spawn').then(() => true, () => false)
       if (!launched || isAndroidLogStreamsClosing()) {
         await terminateStreamProcess(entry)
-        await fsPromises.unlink(file).catch(() => undefined)
-        ownedAndroidLogFiles.delete(file)
+        await discardStreamFile(stream, file)
         return { success: false, error: launched ? 'server_shutting_down' : 'log_stream_start_failed' }
       }
 
@@ -115,6 +124,7 @@ export async function startLogStream(packageName: string, level: 'error' | 'warn
       if (previous) {
         await fsPromises.unlink(previous.file).then(() => ownedAndroidLogFiles.delete(previous.file), () => undefined)
       }
+      if (activeLogStreams.get(sessionId) !== entry) return { success: false, error: 'log_stream_start_failed' }
       return { success: true, stream_started: true, stream_status: 'active' as const }
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : String(e) }
@@ -140,6 +150,9 @@ export async function shutdownAndroidLogStreams(options: { finalExit?: boolean }
   if (options.finalExit) {
     markAndroidLogStreamsClosing()
     await Promise.all([...activeLogStreams.values()].map(terminateStreamProcess))
+    await Promise.all([...ownedAndroidLogFiles].map(file =>
+      fsPromises.unlink(file).then(() => ownedAndroidLogFiles.delete(file), () => undefined)
+    ))
   }
   await drainAndroidLogSessionQueues()
   const files = new Set<string>(ownedAndroidLogFiles)

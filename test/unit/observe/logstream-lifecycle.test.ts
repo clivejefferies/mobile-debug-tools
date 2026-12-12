@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { ToolsObserve } from '../../../src/observe/index.js'
 import { startLogStream as startIOSLogStream, collectReadLogStream as readIOSLogStream } from '../../../src/observe/ios/log-stream.js'
+import { ownedIOSLogFiles } from '../../../src/observe/ios/context.js'
 import { activeLogStreams } from '../../../src/observe/android/context.js'
 
 function pidAlive(pid: number): boolean {
@@ -248,12 +249,15 @@ console.log('OK')
       const failed = await startIOSLogStream('com.example.app', 'booted', 'failed-launch')
       assert.deepEqual(failed, { success: false, error: 'log_stream_start_failed' })
       assert.equal((await readIOSLogStream('failed-launch')).stream_status, 'not_found')
+      const invalid = await startIOSLogStream('com.example.\0app', 'booted', 'invalid-launch')
+      assert.deepEqual(invalid, { success: false, error: 'log_stream_start_failed' })
+      assert.equal(ownedIOSLogFiles.size, 0, 'failed launches must release their log files')
     } finally {
       if (savedXcrun === undefined) delete process.env.XCRUN_PATH
       else process.env.XCRUN_PATH = savedXcrun
     }
 
-    console.log('PASS Spec 038 log-stream truncation, status transitions, snapshot fallback, and server shutdown cleanup')
+    console.log('PASS Spec 038 log-stream isolation, status transitions, snapshot fallback, and server shutdown cleanup')
   } finally {
     delete process.env.FAKE_LOGCAT_EXIT
     if (savedAdb === undefined) delete process.env.ADB_PATH

@@ -47,6 +47,12 @@ async function openTruncatedIOSStream(file: string): Promise<import('node:fs').W
   return stream
 }
 
+async function discardStreamFile(stream: import('node:fs').WriteStream, file: string) {
+  stream.end()
+  await finished(stream, { cleanup: true }).catch(() => undefined)
+  await fsPromises.unlink(file).then(() => ownedIOSLogFiles.delete(file), () => undefined)
+}
+
 export async function startLogStream(bundleId: string, deviceId: string = 'booted', sessionId: string = 'default'): Promise<{ success: boolean; stream_started?: boolean; stream_status?: 'active'; error?: string }> {
   return serializeIOSLogSession(sessionId, async () => {
     if (isIOSLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
@@ -64,14 +70,18 @@ export async function startLogStream(bundleId: string, deviceId: string = 'boote
       const stream = await openTruncatedIOSStream(file)
       ownedIOSLogFiles.add(file)
       if (isIOSLogStreamsClosing()) {
-        stream.end()
-        await fsPromises.unlink(file).catch(() => undefined)
-        ownedIOSLogFiles.delete(file)
+        await discardStreamFile(stream, file)
         return { success: false, error: 'server_shutting_down' }
       }
 
       const args = ['simctl', 'spawn', deviceId, 'log', 'stream', '--style', 'syslog', '--predicate', predicate]
-      const proc = spawn(getXcrunCmd(), args)
+      let proc
+      try {
+        proc = spawn(getXcrunCmd(), args)
+      } catch {
+        await discardStreamFile(stream, file)
+        return { success: false, error: 'log_stream_start_failed' }
+      }
       const device = { platform: 'ios' as const, id: deviceId ?? '' }
       const entry: IOSActiveLogStreamEntry = { proc, file, stream, device, stopping: false }
 
@@ -100,8 +110,7 @@ export async function startLogStream(bundleId: string, deviceId: string = 'boote
       const launched = await once(proc, 'spawn').then(() => true, () => false)
       if (!launched || isIOSLogStreamsClosing()) {
         await terminateIOSStreamProcess(entry)
-        await fsPromises.unlink(file).catch(() => undefined)
-        ownedIOSLogFiles.delete(file)
+        await discardStreamFile(stream, file)
         return { success: false, error: launched ? 'server_shutting_down' : 'log_stream_start_failed' }
       }
 
@@ -111,6 +120,7 @@ export async function startLogStream(bundleId: string, deviceId: string = 'boote
       if (previous) {
         await fsPromises.unlink(previous.file).then(() => ownedIOSLogFiles.delete(previous.file), () => undefined)
       }
+      if (iosActiveLogStreams.get(sessionId) !== entry) return { success: false, error: 'log_stream_start_failed' }
       return { success: true, stream_started: true, stream_status: 'active' }
     } catch {
       return { success: false, error: 'log_stream_start_failed' }
