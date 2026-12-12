@@ -99,7 +99,14 @@ async function run() {
       if (nativeMode === 'hang' || (nativeMode === 'attempt2Match' && nativeCalls === 1) || (nativeMode === 'mismatchThenHang' && nativeCalls >= 2)) {
         const waitMs = remainingBudget(250)
         await new Promise(resolve => setTimeout(resolve, waitMs))
-        if (waitMs < 250) throw new Error('ACTION_TIMEOUT')
+        if (waitMs < 250) {
+          // Node timers can wake before the remaining budget has elapsed.
+          // Model a native timeout only once the enclosing budget expires.
+          for (;;) {
+            const remaining = remainingBudget()
+            await new Promise(resolve => setTimeout(resolve, Math.max(1, remaining)))
+          }
+        }
         remainingBudget()
       }
       if (nativeMode === 'absent25ms') await new Promise(resolve => setTimeout(resolve, 25))

@@ -88,3 +88,13 @@ export function parseMetric(line: string): RequestMetric | TreeMetric | null {
   } catch { /* Non-metric stderr is intentionally discarded. */ }
   return null
 }
+
+export function resolveCleanupFailure(
+  fatal: string | undefined,
+  cleanup: { server?: boolean; fixture?: boolean }
+): { fatal: string | undefined; cleanupError: string | undefined } {
+  if (!cleanup.server || !cleanup.fixture) {
+    return { fatal: fatal ?? 'CLEANUP_FAILED', cleanupError: 'CLEANUP_FAILED' }
+  }
+  return { fatal, cleanupError: undefined }
+}

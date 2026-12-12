@@ -5,6 +5,7 @@ import {
   _setDeviceListersForTests,
   _resetDeviceListersForTests
 } from '../../../src/utils/resolve-device.js'
+import { isDeviceUnavailable } from '../../../src/observe/readiness.js'
 
 async function run() {
   try {
@@ -75,6 +76,21 @@ async function run() {
       /Multiple matching devices found/,
       'non-disambiguating appId must not silently break ties by Android OS version'
     )
+
+    // Non-online Android targets (offline/unauthorized) are never auto-selected and fail clearly when targeted
+    _setDeviceListersForTests({ listAndroidDevices: async () => [
+      { id: 'emulator-5554', platform: 'android', state: 'offline', osVersion: '', model: '', simulator: true },
+      { id: 'pixel-9-pro', platform: 'android', state: 'device', osVersion: '16', model: 'Pixel 9 Pro', simulator: false }
+    ] })
+    await assert.rejects(
+      () => resolveTargetDevice({ platform: 'android', deviceId: 'emulator-5554' }),
+      (error: unknown) => error instanceof Error && /Device 'emulator-5554' is offline/.test(error.message) && isDeviceUnavailable(error)
+    )
+    await assert.rejects(
+      () => resolveTargetDevice({ platform: 'android', prefer: 'emulator' }),
+      (error: unknown) => error instanceof Error && /No online Android devices available \(emulator-5554: offline\)/.test(error.message) && isDeviceUnavailable(error)
+    )
+    assert.equal((await resolveTargetDevice({ platform: 'android' })).id, 'pixel-9-pro')
     console.log('resolve-device tests passed')
   } finally {
     _resetDeviceListersForTests()

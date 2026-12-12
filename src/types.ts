@@ -3,6 +3,7 @@ import type { UIElementState, UIResolutionSelector, UIElementSemanticMetadata, L
 export interface DeviceInfo {
   platform: string;
   id: string;
+  state?: string;
   osVersion: string;
   model: string;
   simulator: boolean;

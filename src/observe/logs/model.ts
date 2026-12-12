@@ -8,4 +8,6 @@ export interface StreamLogEntry {
   crash?: boolean
 }
 
+export type LogStreamStatus = 'active' | 'stopped' | 'exited' | 'untracked' | 'not_found'
+
 export interface LogFilters { appId?: string; deviceId?: string; pid?: number; tag?: string; level?: string; contains?: string; since_seconds?: number; limit?: number }
