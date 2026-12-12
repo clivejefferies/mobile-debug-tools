@@ -1,16 +1,22 @@
 import { captureEvidence } from './evidence.js'
 import { GetLogsResponse, CaptureAndroidScreenResponse, GetUITreeResponse, GetCurrentScreenResponse, DeviceInfo } from "../types.js"
 import { getAndroidDeviceMetadata } from "../utils/android/utils.js"
-import { activeLogStreams } from './android/context.js'
+import { activeLogStreams, endedLogStreams } from './android/context.js'
 import { collectGetUITree } from './android/ui-tree.js'
 import { collectGetLogs } from './android/logs.js'
 import { collectCaptureScreen } from './android/screenshot.js'
 import { collectGetScreenFingerprint } from './android/fingerprint.js'
-import { startLogStream, stopLogStream, collectReadLogStream } from './android/log-stream.js'
+import { startLogStream, stopLogStream, collectReadLogStream, shutdownAndroidLogStreams } from './android/log-stream.js'
 import { collectGetCurrentScreen } from './android/current-screen.js'
+export { shutdownAndroidLogStreams }
 
 export class AndroidObserve {
-  getLogStreamDevice(sessionId: string = 'default') { return activeLogStreams.get(sessionId)?.device ?? null }
+  getLogStreamDevice(sessionId: string = 'default') {
+    return activeLogStreams.get(sessionId)?.device ?? endedLogStreams.get(sessionId)?.device ?? null
+  }
+  hasLogStream(sessionId: string = 'default') {
+    return activeLogStreams.has(sessionId) || endedLogStreams.has(sessionId)
+  }
 
   async getDeviceMetadata(appId: string, deviceId?: string): Promise<DeviceInfo> {
     return getAndroidDeviceMetadata(appId, deviceId);

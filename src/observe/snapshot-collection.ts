@@ -38,7 +38,10 @@ async function collect(raw: CaptureDebugSnapshotRawResponse, input: SnapshotInpu
     if (value && value.error) raw.fingerprint_error = value.error
   }, error => { raw.fingerprint = null; raw.fingerprint_error = error })
   apply(results.uiTree, value => { raw.ui_tree = value; if (value && value.error) raw.ui_tree_error = value.error }, error => { raw.ui_tree = null; raw.ui_tree_error = error })
-  apply(results.readLogStream, value => { entries = Array.isArray(value?.entries) ? value.entries : [] }, error => { raw.logs_error = error })
+  apply(results.readLogStream, value => {
+    const usable = !value || !('stream_status' in value) || value.stream_status === 'active'
+    entries = usable && Array.isArray(value?.entries) ? value.entries : []
+  }, error => { raw.logs_error = error })
   return entries
 }
 async function collectLogs(entries: unknown[], input: SnapshotInput, deps: Dependencies): Promise<SnapshotLogEntry[]> {

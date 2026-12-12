@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 // Exercise the real entrypoint and raw wire, including startup diagnostics and
 // repeated failing probes. No SDK parser may discard or hide non-JSON lines.
+const fixture = mkdtempSync(join(tmpdir(), 'mcp-stdio-'))
+const adb = join(fixture, 'adb')
+writeFileSync(adb, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "fake adb"; exit 0; fi\nexit 1\n', { mode: 0o700 })
 const child = spawn(process.execPath, ['dist/server.js'], {
   env: {
     ...process.env,
     MOBILE_DEBUG_MCP_STARTUP_HEALTHCHECK: '1',
-    ADB_PATH: '/missing-mobile-debug-test/adb',
+    ADB_PATH: adb,
     XCRUN_PATH: '/missing-mobile-debug-test/xcrun',
     EMULATOR_PATH: '/missing-mobile-debug-test/emulator',
     MCP_IDB_PATH: '/missing-mobile-debug-test/idb'
@@ -57,11 +63,12 @@ try {
     assert.equal(message.jsonrpc, '2.0')
     assert.ok('method' in message || ('id' in message && ('result' in message || 'error' in message)))
   }
-  assert.match(stderr, /\[get_system_status\]/)
+  assert.match(stderr, /\[get_system_status\] adb devices failed/)
   assert.match(stderr, /\[startup\] system status summary/)
 } finally {
   clearTimeout(timeout)
   if (child.exitCode === null) child.kill('SIGKILL')
   reader.close()
+  rmSync(fixture, { recursive: true, force: true })
 }
 console.log('MCP stdout contains only JSON-RPC; diagnostics use stderr: PASS')

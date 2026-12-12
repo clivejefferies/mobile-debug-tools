@@ -14,7 +14,7 @@ export function buildAndroidPlatform(android: Awaited<ReturnType<typeof checkAnd
   )
 
   const adbAvailable = !!android.adbAvailable
-  const deviceIssues = android.issues.filter((issue) => /unauthorized|offline|No Android devices connected/i.test(issue))
+  const deviceIssues = android.issues.filter((issue) => /unauthorized|offline|no permissions|Failed to list Android devices|No Android devices connected/i.test(issue))
   const { envFailure, adbFailure, deviceFailure, diagnosticFailures } = androidFailures(android, adbAvailable, adbDiscovery)
   const status: PlatformStatus = !hostSupported
     ? 'unsupported'
@@ -24,14 +24,15 @@ export function buildAndroidPlatform(android: Awaited<ReturnType<typeof checkAnd
         ? 'partially_ready'
         : 'ready'
 
-  const deviceEntries = android.devices > 0
-    ? Array.from({ length: android.devices }, (_, index) => ({
-      id: `android-device-${index + 1}`,
-      state: deviceIssues.length > 0 ? 'degraded' : 'connected'
-    }))
-    : []
+  const deviceEntries = android.targets.map(target => ({
+    id: target.id,
+    state: target.adbState === 'device' ? 'connected' : target.adbState === 'offline' ? 'offline' : target.adbState === 'unauthorized' ? 'unauthorized' : 'degraded',
+    adbState: target.adbState,
+    simulator: target.simulator
+  }))
 
-  const installAvailable = adbAvailable && android.devices > 0 && deviceIssues.length === 0
+  const onlineCount = android.targets.filter(target => target.available).length
+  const installAvailable = adbAvailable && onlineCount > 0
   const logAvailable = adbAvailable && android.logsAvailable
 
   return {
@@ -45,6 +46,7 @@ export function buildAndroidPlatform(android: Awaited<ReturnType<typeof checkAnd
     },
     capabilities: androidCapabilities(adbAvailable, installAvailable, logAvailable, diagnosticFailures, deviceFailure, adbFailure, envFailure),
     devices: deviceEntries,
+    avds: android.avds,
     failures: diagnosticFailures
   }
 }
@@ -78,15 +80,26 @@ function androidFailures(android: Awaited<ReturnType<typeof checkAndroid>>, adbA
     )
     : null
 
-  const deviceFailure = adbAvailable && android.devices === 0
+  const avdHint = android.avds.configured.length > 0
+    ? `Configured AVD(s) retained on disk (${android.avds.configured.join(', ')}); boot the intended AVD or connect a device, then re-run adb devices.`
+    : 'Start an emulator or connect a device, then re-run adb devices.'
+  const deviceFailure = adbAvailable && android.deviceDiscoverySucceeded && android.devices === 0
     ? makeFailure('DEVICE_NOT_FOUND', 'android', 'No Android devices or emulators are connected.', {
       tool: 'adb',
       searchedLocations: ['adb devices -l'],
       selectedProvider: 'adb',
       rawVersion: android.adbVersion || null,
-      remediation: ['Start an emulator or connect a device, then re-run adb devices.']
+      remediation: [avdHint]
     })
-    : null
+    : adbAvailable && !android.deviceDiscoverySucceeded
+      ? makeFailure('DEVICE_DISCOVERY_FAILED', 'android', 'Android device discovery failed.', {
+        tool: 'adb',
+        searchedLocations: ['adb devices -l'],
+        selectedProvider: 'adb',
+        rawVersion: android.adbVersion || null,
+        remediation: ['Retry adb devices -l to confirm connected devices and running emulators before restarting any AVD.']
+      })
+      : null
 
   const diagnosticFailures = [adbFailure, envFailure, deviceFailure].filter((value): value is DiagnosticFailure => value !== null)
 

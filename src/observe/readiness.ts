@@ -11,7 +11,7 @@ const baselineLimitations = ['NORMALIZED_UI_ONLY', 'FOREGROUND_APP_UNVERIFIED', 
 const capabilities = { loading: true, transitioning: true, settled: true, unresponsive: false, debugger_paused: false }
 
 export function isDeviceUnavailable(error: unknown) {
-  return /device.*(?:not found|offline|disconnected)|no devices found|READINESS_DEVICE_UNAVAILABLE/i.test(String(error))
+  return /device.*(?:not found|offline|unauthorized|no permissions|disconnected)|no (?:online .*\s)?devices (?:found|available)|READINESS_DEVICE_UNAVAILABLE/i.test(String(error))
 }
 
 function retainBlockedEvidence(previous: DeviceReadiness, next: DeviceReadiness) {

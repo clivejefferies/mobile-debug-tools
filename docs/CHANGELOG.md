@@ -8,6 +8,18 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [0.39.0]
+
+- Update the agent plugin to `0.0.10`, pinned to MCP `0.39.0`.
+
+- Improve Android post-interruption diagnostics, cleanup, and recovery guidance:
+  scope multi-device `get_system_status` `logcat` probes with `-s`, report real
+  per-device ADB states and configured AVD inventory (`android.avds`), surface
+  Android `state` in `list_devices` while preventing `offline`/`unauthorized`
+  target selection or emulator misclassification, report `stream_status` and
+  clean up owned log streams on server shutdown without replaying stale temp
+  files, and preserve primary interruption failure codes in the latency harness.
+
 ## [0.38.1]
 
 - Send server diagnostics to stderr so system-status, Java/Gradle discovery,
