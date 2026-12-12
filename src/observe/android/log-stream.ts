@@ -1,4 +1,7 @@
 import type { LogStreamStatus, StreamLogEntry } from '../logs/model.js'
+import { once } from 'node:events'
+import { finished } from 'node:stream/promises'
+import { createPrivateLogFiles } from '../logs/private-files.js'
 import { spawn } from "child_process"
 import { getAdbCmd, execAdb, parseLogLine } from "../../utils/android/utils.js"
 import { createWriteStream, promises as fsPromises } from "fs"
@@ -15,6 +18,8 @@ import {
   type ActiveLogStreamEntry
 } from './context.js'
 
+const privateFiles = createPrivateLogFiles('android')
+
 async function terminateStreamProcess(entry: ActiveLogStreamEntry) {
   entry.stopping = true
   try { entry.proc.kill('SIGTERM') } catch { /* ignore */ }
@@ -25,7 +30,8 @@ async function terminateStreamProcess(entry: ActiveLogStreamEntry) {
       await Promise.race([entry.closed, new Promise<void>(resolve => setTimeout(resolve, 500))])
     }
   }
-  try { entry.stream?.end() } catch { /* ignore */ }
+  entry.stream?.end()
+  if (entry.stream) await finished(entry.stream, { cleanup: true }).catch(() => undefined)
 }
 
 async function openTruncatedStream(file: string): Promise<import('node:fs').WriteStream> {
@@ -36,6 +42,7 @@ async function openTruncatedStream(file: string): Promise<import('node:fs').Writ
     stream.once('open', onOpen)
     stream.once('error', onError)
   })
+  stream.on('error', error => console.error('Log stream file write failed:', error))
   return stream
 }
 
@@ -57,10 +64,7 @@ export async function startLogStream(packageName: string, level: 'error' | 'warn
         if (activeLogStreams.get(sessionId) === existing) activeLogStreams.delete(sessionId)
       }
       if (isAndroidLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
-      endedLogStreams.delete(sessionId)
-
-      const tmpDir = process.env.TMPDIR || '/tmp'
-      const file = path.join(tmpDir, `mobile-debug-log-${sessionId}.ndjson`)
+      const file = privateFiles.allocate()
       const stream = await openTruncatedStream(file)
       ownedAndroidLogFiles.add(file)
       if (isAndroidLogStreamsClosing()) {
@@ -97,7 +101,20 @@ export async function startLogStream(packageName: string, level: 'error' | 'warn
         proc.once('error', () => resolve())
       })
 
+      const launched = await once(proc, 'spawn').then(() => true, () => false)
+      if (!launched || isAndroidLogStreamsClosing()) {
+        await terminateStreamProcess(entry)
+        await fsPromises.unlink(file).catch(() => undefined)
+        ownedAndroidLogFiles.delete(file)
+        return { success: false, error: launched ? 'server_shutting_down' : 'log_stream_start_failed' }
+      }
+
+      const previous = endedLogStreams.get(sessionId)
+      endedLogStreams.delete(sessionId)
       activeLogStreams.set(sessionId, entry)
+      if (previous) {
+        await fsPromises.unlink(previous.file).then(() => ownedAndroidLogFiles.delete(previous.file), () => undefined)
+      }
       return { success: true, stream_started: true, stream_status: 'active' as const }
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : String(e) }
@@ -120,7 +137,10 @@ export async function stopLogStream(sessionId: string = 'default') {
 }
 
 export async function shutdownAndroidLogStreams(options: { finalExit?: boolean } = {}) {
-  if (options.finalExit) markAndroidLogStreamsClosing()
+  if (options.finalExit) {
+    markAndroidLogStreamsClosing()
+    await Promise.all([...activeLogStreams.values()].map(terminateStreamProcess))
+  }
   await drainAndroidLogSessionQueues()
   const files = new Set<string>(ownedAndroidLogFiles)
   ownedAndroidLogFiles.clear()
@@ -133,6 +153,7 @@ export async function shutdownAndroidLogStreams(options: { finalExit?: boolean }
   for (const [, ended] of endedLogStreams) files.add(ended.file)
   endedLogStreams.clear()
   await Promise.all([...files].map(file => fsPromises.unlink(file).catch(() => undefined)))
+  await privateFiles.cleanup()
 }
 
 function parsePersistedLine(line: string): StreamLogEntry {

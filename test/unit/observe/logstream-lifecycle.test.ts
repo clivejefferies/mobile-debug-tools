@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { ToolsObserve } from '../../../src/observe/index.js'
+import { startLogStream as startIOSLogStream, collectReadLogStream as readIOSLogStream } from '../../../src/observe/ios/log-stream.js'
 import { activeLogStreams } from '../../../src/observe/android/context.js'
 
 function pidAlive(pid: number): boolean {
@@ -21,6 +22,12 @@ async function waitUntil<T>(probe: () => Promise<T>, predicate: (value: T) => bo
     last = await probe()
   }
   return last
+}
+
+function ownedLogFiles(root: string): string[] {
+  return readdirSync(root)
+    .filter(name => name.startsWith('mobile-debug-android-logs-'))
+    .flatMap(name => readdirSync(path.join(root, name)).map(file => path.join(root, name, file)))
 }
 
 async function run() {
@@ -103,7 +110,7 @@ console.log('OK')
     assert.ok(snapUntracked.raw.logs.some((l: any) => String(l.message).includes('fallback_get_logs_line')),
       `snapshot must fall back to get_logs when stream is untracked: ${JSON.stringify(snapUntracked.raw.logs)}`)
 
-    // 2. start_log_stream truncates stale temp file, reports 'active', and stop_log_stream reports 'stopped'
+    // 2. start_log_stream ignores the legacy temp file, reports 'active', and stop_log_stream reports 'stopped'
     const started = await ToolsObserve.startLogStreamHandler({
       platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: untrackedId, level: 'error'
     })
@@ -116,7 +123,7 @@ console.log('OK')
     )
     assert.equal(activeRead.stream_status, 'active')
     assert.equal(activeRead.device?.id, 'emulator-5554')
-    assert.equal(activeRead.entries.some((e: any) => String(e.message).includes('stale')), false, 'stale pre-start crash must be truncated')
+    assert.equal(activeRead.entries.some((e: any) => String(e.message).includes('stale')), false, 'stale pre-start crash must stay out of the new stream')
     assert.equal(activeRead.entries.some((e: any) => String(e.message).includes('fresh_stream_line')), true)
 
     const stoppedOnce: any = await ToolsObserve.stopLogStreamHandler({ platform: 'android', sessionId: untrackedId })
@@ -150,16 +157,16 @@ console.log('OK')
 
     // 2c. >100 ended sessions still have all owned temp files unlinked on shutdownLogStreams
     const bulkIds = Array.from({ length: 105 }, (_, i) => `evict-${i}`)
-    const bulkFiles = bulkIds.map(sid => path.join(dir, `mobile-debug-log-${sid}.ndjson`))
     for (let offset = 0; offset < bulkIds.length; offset += 25) {
       await Promise.all(bulkIds.slice(offset, offset + 25).map(async sid => {
         await ToolsObserve.startLogStreamHandler({ platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: sid })
         await ToolsObserve.stopLogStreamHandler({ platform: 'android', sessionId: sid })
       }))
     }
-    assert.equal(bulkFiles.every(f => existsSync(f)), true)
+    assert.ok(ownedLogFiles(dir).length >= bulkIds.length)
     await ToolsObserve.shutdownLogStreams()
-    assert.equal(bulkFiles.some(f => existsSync(f)), false, 'shutdownLogStreams must unlink owned files even after endedLogStreams cap eviction')
+    assert.equal(ownedLogFiles(dir).length, 0, 'shutdownLogStreams must unlink owned files even after endedLogStreams cap eviction')
+    assert.equal(existsSync(path.join(dir, `mobile-debug-log-${untrackedId}.ndjson`)), true)
 
     // 3. Unexpected stream exit (simulated emulator disconnect) transitions stream_status to 'exited'
     process.env.FAKE_LOGCAT_EXIT = '1'
@@ -177,7 +184,17 @@ console.log('OK')
 
     // 4. Real server.js SIGTERM shutdown kills active logcat child and unlinks owned temp file
     const shutdownSession = 'server-shutdown-stream'
-    const shutdownFile = path.join(dir, `mobile-debug-log-${shutdownSession}.ndjson`)
+    const localStart = await ToolsObserve.startLogStreamHandler({
+      platform: 'android', deviceId: 'emulator-5554', packageName: 'com.example.app', sessionId: shutdownSession
+    })
+    assert.equal(localStart.success, true)
+    const localFile = activeLogStreams.get(shutdownSession)!.file
+    const localPid = activeLogStreams.get(shutdownSession)!.proc.pid
+    const localRead = await waitUntil(
+      () => ToolsObserve.readLogStreamHandler({ platform: 'android', sessionId: shutdownSession }),
+      result => result.entries.length > 0
+    )
+    assert.ok(localRead.entries.length > 0)
     writeFileSync(pidRecord, '')
     let transport: StdioClientTransport | undefined
     let client: Client | undefined
@@ -202,7 +219,8 @@ console.log('OK')
         pid => pid > 0 && pidAlive(pid)
       )
       assert.ok(childPid > 0 && pidAlive(childPid), 'spawned logcat child should be alive before server shutdown')
-      assert.equal(existsSync(shutdownFile), true)
+      const [shutdownFile] = ownedLogFiles(dir).filter(file => file !== localFile)
+      assert.ok(shutdownFile && existsSync(shutdownFile))
 
       process.kill(transport.pid!, 'SIGTERM')
       const waitDeadline = performance.now() + 3000
@@ -211,6 +229,8 @@ console.log('OK')
       }
       assert.equal(pidAlive(childPid), false, 'server shutdown must terminate owned logcat child')
       assert.equal(existsSync(shutdownFile), false, 'server shutdown must unlink owned log stream temp file')
+      assert.ok(localPid && pidAlive(localPid), 'shutdown must leave the other server’s child running')
+      assert.ok(existsSync(localFile), 'shutdown must preserve the other server’s log file')
     } finally {
       if (transport?.pid && pidAlive(transport.pid)) {
         try { process.kill(transport.pid, 'SIGKILL') } catch { /* ignore */ }
@@ -220,6 +240,17 @@ console.log('OK')
       }
       await client?.close().catch(() => undefined)
       await transport?.close().catch(() => undefined)
+    }
+
+    const savedXcrun = process.env.XCRUN_PATH
+    process.env.XCRUN_PATH = path.join(dir, 'missing-xcrun')
+    try {
+      const failed = await startIOSLogStream('com.example.app', 'booted', 'failed-launch')
+      assert.deepEqual(failed, { success: false, error: 'log_stream_start_failed' })
+      assert.equal((await readIOSLogStream('failed-launch')).stream_status, 'not_found')
+    } finally {
+      if (savedXcrun === undefined) delete process.env.XCRUN_PATH
+      else process.env.XCRUN_PATH = savedXcrun
     }
 
     console.log('PASS Spec 038 log-stream truncation, status transitions, snapshot fallback, and server shutdown cleanup')

@@ -16,7 +16,7 @@ export async function waitForUICore(input: LegacyWaitInput, deps: LegacyWaitDepe
   await legacyBaseline(state, deps)
   state.lastChange = state.clock.now(); state.previous = state.initial
   if (typeof state.observationDelayMs === 'number' && state.observationDelayMs > 0) {
-    try { console.log(`waitForUI: delaying observation for ${state.observationDelayMs}ms`) } catch { /* Best effort. */ }
+    try { console.error(`waitForUI: delaying observation for ${state.observationDelayMs}ms`) } catch { /* Best effort. */ }
     await legacySleep(state.observationDelayMs, state.clock)
   }
   while (state.clock.now() <= state.deadline) {

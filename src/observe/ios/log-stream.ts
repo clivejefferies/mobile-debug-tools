@@ -1,9 +1,11 @@
 import type { LogStreamStatus, StreamLogEntry } from '../logs/model.js'
 import { captureEvidence } from '../evidence.js'
+import { once } from 'node:events'
+import { finished } from 'node:stream/promises'
+import { createPrivateLogFiles } from '../logs/private-files.js'
 import { spawn } from "child_process"
 import { getXcrunCmd } from "../../utils/ios/utils.js"
 import { createWriteStream, promises as fsPromises } from 'fs'
-import path from 'path'
 import { parseLogLine } from '../../utils/android/utils.js'
 import {
   drainIOSLogSessionQueues,
@@ -17,6 +19,8 @@ import {
   type IOSActiveLogStreamEntry
 } from './context.js'
 
+const privateFiles = createPrivateLogFiles('ios')
+
 async function terminateIOSStreamProcess(entry: IOSActiveLogStreamEntry) {
   entry.stopping = true
   try { entry.proc.kill('SIGTERM') } catch { /* ignore */ }
@@ -27,7 +31,8 @@ async function terminateIOSStreamProcess(entry: IOSActiveLogStreamEntry) {
       await Promise.race([entry.closed, new Promise<void>(resolve => setTimeout(resolve, 500))])
     }
   }
-  try { entry.stream?.end() } catch { /* ignore */ }
+  entry.stream?.end()
+  if (entry.stream) await finished(entry.stream, { cleanup: true }).catch(() => undefined)
 }
 
 async function openTruncatedIOSStream(file: string): Promise<import('node:fs').WriteStream> {
@@ -38,6 +43,7 @@ async function openTruncatedIOSStream(file: string): Promise<import('node:fs').W
     stream.once('open', onOpen)
     stream.once('error', onError)
   })
+  stream.on('error', error => console.error('Log stream file write failed:', error))
   return stream
 }
 
@@ -54,10 +60,7 @@ export async function startLogStream(bundleId: string, deviceId: string = 'boote
         if (iosActiveLogStreams.get(sessionId) === existing) iosActiveLogStreams.delete(sessionId)
       }
       if (isIOSLogStreamsClosing()) return { success: false, error: 'server_shutting_down' }
-      iosEndedLogStreams.delete(sessionId)
-
-      const tmpDir = process.env.TMPDIR || '/tmp'
-      const file = path.join(tmpDir, `mobile-debug-ios-log-${sessionId}.ndjson`)
+      const file = privateFiles.allocate()
       const stream = await openTruncatedIOSStream(file)
       ownedIOSLogFiles.add(file)
       if (isIOSLogStreamsClosing()) {
@@ -94,7 +97,20 @@ export async function startLogStream(bundleId: string, deviceId: string = 'boote
         proc.once('error', () => resolve())
       })
 
+      const launched = await once(proc, 'spawn').then(() => true, () => false)
+      if (!launched || isIOSLogStreamsClosing()) {
+        await terminateIOSStreamProcess(entry)
+        await fsPromises.unlink(file).catch(() => undefined)
+        ownedIOSLogFiles.delete(file)
+        return { success: false, error: launched ? 'server_shutting_down' : 'log_stream_start_failed' }
+      }
+
+      const previous = iosEndedLogStreams.get(sessionId)
+      iosEndedLogStreams.delete(sessionId)
       iosActiveLogStreams.set(sessionId, entry)
+      if (previous) {
+        await fsPromises.unlink(previous.file).then(() => ownedIOSLogFiles.delete(previous.file), () => undefined)
+      }
       return { success: true, stream_started: true, stream_status: 'active' }
     } catch {
       return { success: false, error: 'log_stream_start_failed' }
@@ -117,7 +133,10 @@ export async function stopLogStream(sessionId: string = 'default'): Promise<{ su
 }
 
 export async function shutdownIOSLogStreams(options: { finalExit?: boolean } = {}) {
-  if (options.finalExit) markIOSLogStreamsClosing()
+  if (options.finalExit) {
+    markIOSLogStreamsClosing()
+    await Promise.all([...iosActiveLogStreams.values()].map(terminateIOSStreamProcess))
+  }
   await drainIOSLogSessionQueues()
   const files = new Set<string>(ownedIOSLogFiles)
   ownedIOSLogFiles.clear()
@@ -130,6 +149,7 @@ export async function shutdownIOSLogStreams(options: { finalExit?: boolean } = {
   for (const [, ended] of iosEndedLogStreams) files.add(ended.file)
   iosEndedLogStreams.clear()
   await Promise.all([...files].map(file => fsPromises.unlink(file).catch(() => undefined)))
+  await privateFiles.cleanup()
 }
 
 export async function readLogStream(sessionId: string = 'default', limit: number = 100, since?: string) {

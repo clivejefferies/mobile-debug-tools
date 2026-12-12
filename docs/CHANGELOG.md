@@ -18,6 +18,14 @@ All notable changes to the **Mobile Debug MCP** project will be documented in th
   clean up owned log streams on server shutdown without replaying stale temp
   files, and preserve primary interruption failure codes in the latency harness.
 
+## [0.38.1]
+
+- Send server diagnostics to stderr so system-status, Java/Gradle discovery,
+  and other tool logging cannot corrupt the MCP JSON-RPC stdout stream.
+- Add a raw-stdio regression test and a lint guard against server diagnostics
+  writing to stdout.
+- Update the agent plugin to `0.0.9`, pinned to MCP `0.38.1`.
+
 ## [0.38.0]
 
 - Updated the agent plugin to `0.0.8`, pinned to MCP `0.38.0`.

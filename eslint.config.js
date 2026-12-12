@@ -31,5 +31,10 @@ export default [
       'unused-imports/no-unused-vars': ['error', { vars: 'all', args: 'after-used', ignoreRestSiblings: true }],
       '@typescript-eslint/no-unused-vars': 'off'
     }
+  },
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/utils/cli/**'],
+    rules: { 'no-console': ['error', { allow: ['error', 'warn'] }] }
   }
 ]

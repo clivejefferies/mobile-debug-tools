@@ -32,7 +32,7 @@ export function buildAndroidPlatform(android: Awaited<ReturnType<typeof checkAnd
   }))
 
   const onlineCount = android.targets.filter(target => target.available).length
-  const installAvailable = adbAvailable && onlineCount > 0 && deviceIssues.length === 0
+  const installAvailable = adbAvailable && onlineCount > 0
   const logAvailable = adbAvailable && android.logsAvailable
 
   return {

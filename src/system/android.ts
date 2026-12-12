@@ -40,7 +40,7 @@ export async function checkAndroid() {
         targets = state.targets
         devices = state.devices; deviceStates = state.deviceStates
         deviceDiscoverySucceeded = true
-      } catch (e: unknown) { console.debug('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
+      } catch (e: unknown) { console.error('[get_system_status] adb devices failed: ' + String(e)); issues.push('Failed to list Android devices') }
     }
 
     if (adbAvailable) logsAvailable = probeAndroidLogAccess(adbCmd, targets, issues)
@@ -55,7 +55,7 @@ export async function checkAndroid() {
     appInstallations = await Promise.all(targets.map(target => probeInstallation(adbCmd, target.id, pkg, 'android-current-user', adbAvailable && target.available)))
     reportInstallations(appInstallations, pkg, issues)
     appInstalled = installationSummary(appInstallations)
-  } catch (e: unknown) { console.debug('[get_system_status] adb availability check failed: ' + String(e)); issues.push('ADB check failed') }
+  } catch (e: unknown) { console.error('[get_system_status] adb availability check failed: ' + String(e)); issues.push('ADB check failed') }
 
   return { adbAvailable, adbVersion, devices, deviceStates, deviceDiscoverySucceeded, logsAvailable, envValid, appInstalled, appInstallations, targets, avds, issues }
 }
@@ -72,7 +72,7 @@ function probeAndroidLogAccess(adbCmd: string, targets: AndroidTargetEntry[], is
     } catch (e: unknown) { lastError = e }
   }
   issues.push('Log access failed')
-  if (lastError) console.debug('[get_system_status] logcat check failed: ' + String(lastError))
+  if (lastError) console.error('[get_system_status] logcat check failed: ' + String(lastError))
   return false
 }
 

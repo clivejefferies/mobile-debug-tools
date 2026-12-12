@@ -247,9 +247,8 @@ Pass the same session ID to `read_log_stream` and, when finished,
 Use distinct session IDs across platforms: when an ID exists only on iOS, read
 and stop select iOS; otherwise they select Android. Reads retain the stream's device scope.
 `read_log_stream` also accepts the optional [action reference](correlated-evidence.md)
-for evidence correlation. Starting a stream truncates any prior temp file for that
-`sessionId`; server shutdown terminates active stream subprocesses and removes
-owned temp files. A read returns accumulated entries, `stream_status`
+for evidence correlation. Each stream starts with a fresh file in a private server directory. Server
+shutdown terminates active stream subprocesses and removes their owned files. A read returns accumulated entries, `stream_status`
 (`active`, `stopped`, `exited`, `untracked`, or `not_found`), `device` when
 tracked, and any available crash summary; reading does not itself stop the
 background stream. `stop_log_stream` returns `{ success: true, stopped, stream_status }`.

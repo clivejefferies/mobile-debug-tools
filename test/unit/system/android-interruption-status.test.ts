@@ -164,6 +164,9 @@ process.exit(1)
       { id: '127.0.0.1:5555', state: 'connected', adbState: 'device', simulator: true }
     ])
     assert.deepEqual(noPermStatus.android.avds.runningSerials, ['127.0.0.1:5555'])
+    for (const capability of ['install_app', 'launch_app', 'ui_interaction', 'screenshot']) {
+      assert.equal(noPermStatus.android.capabilities[capability].availability, true, capability)
+    }
     const listedNoPerm = await listAndroidDevices()
     assert.equal(listedNoPerm.find(d => d.id === 'usb-phone')?.state, 'no permissions')
     assert.equal(listedNoPerm.find(d => d.id === '127.0.0.1:5555')?.simulator, true)
