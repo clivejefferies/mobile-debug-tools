@@ -8,7 +8,9 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
-## [Unreleased]
+## [0.39.0]
+
+- Update the agent plugin to `0.0.10`, pinned to MCP `0.39.0`.
 
 - Improve Android post-interruption diagnostics, cleanup, and recovery guidance:
   scope multi-device `get_system_status` `logcat` probes with `-s`, report real
