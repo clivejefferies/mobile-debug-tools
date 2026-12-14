@@ -45,6 +45,54 @@ export function _findFirstMatchingElement(
     return null
   }
 
+const INTERACTIVE_STATE_ROLES = new Set([
+  'button', 'switch', 'checkbox', 'radio', 'slider', 'stepper', 'dropdown', 'segmented_control', 'text_field'
+])
+
+function stateMatchRank(el: UiElement, property: string) {
+  const nonContainer = el.semantic?.is_container ? 0 : 1
+  const role = _normalize(el.role ?? '')
+  const interactive = (el.clickable || el.semantic?.is_clickable || el.semantic?.adjustable || INTERACTIVE_STATE_ROLES.has(role)) ? 1 : 0
+  const stateMap = el.state as Record<string, unknown> | null | undefined
+  const hasProp = stateMap && stateMap[property] !== undefined && stateMap[property] !== null ? 1 : 0
+  const bounds = _normalizeBounds(el.bounds)
+  const area = bounds && bounds[2] > bounds[0] && bounds[3] > bounds[1] ? (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) : Infinity
+  return { nonContainer, interactive, hasProp, area }
+}
+
+/** Rank multi-match selector results for state assertions, preferring controls over outer wrappers. */
+export function _findBestStateMatch(
+    elements: UiElement[],
+    selector: { text?: string, resource_id?: string, accessibility_id?: string, contains?: boolean } | undefined,
+    property: string
+  ): { el: UiElement, idx: number, matchedCount: number, reason: 'first_match' | 'control_preferred_over_wrapper' } | null {
+    if (!selector) return null
+    const matches: { el: UiElement, idx: number }[] = []
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i]
+      if (el && _matchesSelector(el, selector)) matches.push({ el, idx: i })
+    }
+    if (matches.length === 0) return null
+    if (matches.length === 1) return { ...matches[0], matchedCount: 1, reason: 'first_match' }
+    let best = matches[0]
+    let bestRank = stateMatchRank(best.el, property)
+    for (let i = 1; i < matches.length; i++) {
+      const cand = matches[i]
+      const rank = stateMatchRank(cand.el, property)
+      const better =
+        rank.nonContainer !== bestRank.nonContainer ? rank.nonContainer > bestRank.nonContainer :
+        rank.interactive !== bestRank.interactive ? rank.interactive > bestRank.interactive :
+        rank.hasProp !== bestRank.hasProp ? rank.hasProp > bestRank.hasProp :
+        rank.area < bestRank.area
+      if (better) { best = cand; bestRank = rank }
+    }
+    return {
+      ...best,
+      matchedCount: matches.length,
+      reason: best.idx === matches[0].idx ? 'first_match' : 'control_preferred_over_wrapper'
+    }
+  }
+
 export function _resolveParentIndex(elements: UiElement[], parentId: number | string | null | undefined): number | null {
     if (parentId === undefined || parentId === null) return null
 
@@ -238,6 +286,14 @@ export function _resolveActionableAncestor(elements: UiElement[], chosen: { el: 
     return best
   }
 
+export function _isTapTargetActionable(el: UiElement | null | undefined): boolean {
+  if (!el) return false
+  if (el.clickable) return true
+  if (el.semantic?.is_clickable) return true
+  return Array.isArray(el.semantic?.supported_actions) &&
+    el.semantic.supported_actions.some((action) => _normalize(action) === 'tap')
+}
+
 function hasActionableTrait(el: UiElement): boolean {
-  return !!(el.clickable || el.focusable || _isSemanticActionable(el))
+  return _isTapTargetActionable(el) || !!el.semantic?.adjustable
 }

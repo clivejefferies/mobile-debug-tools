@@ -11,7 +11,7 @@ export interface StateInput extends DeviceTarget {
 }
 export type StateDependencies = Pick<AdjustmentDependencies, 'getHandle' | 'currentHandle' | 'target'> & { observe: ObserveUI; clock?: Clock }
 export function createStateAssertion({ selector, element_id, property, expected, platform, deviceId,
-  stabilization_window_ms = 1000, stable_observation_count = 2, snapshot_stale_threshold_ms = 500,
+  stabilization_window_ms = 5000, stable_observation_count = 2, snapshot_stale_threshold_ms = 500,
   poll_interval_ms = 150, exact_budget = false }: StateInput, clock: Clock = systemClock) {
   const start = clock.now()
   return { clock, input: { selector, element_id, property, expected, platform, deviceId }, start,

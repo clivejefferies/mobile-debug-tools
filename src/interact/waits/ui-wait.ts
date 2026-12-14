@@ -7,7 +7,7 @@ import { isAmbiguousDeviceError, withResolvedDevice } from '../../utils/resolve-
 import { checkDebuggerGuard } from '../../debugger/guard.js'
 import { observeReadinessWait, observeReadinessDeviceWait, isDeviceUnavailable } from '../../observe/readiness.js'
 import { readinessDelay } from '../../observe/readiness-service.js'
-import { matchingElements, evaluateCondition } from './ui-wait-condition.js'
+import { matchingElements, evaluateCondition, collapseMatchedAncestors } from './ui-wait-condition.js'
 import { createUIWait, normalizeWaitAttempts, validateUIWait, waitDevice, waitObserved, waitFailure, timeoutFailure,
   type UIWaitInput, type UIWaitDependencies, type UIWaitState, type UIWaitResult } from './ui-wait-state.js'
 
@@ -27,7 +27,7 @@ function inspectObservation(s: UIWaitState, tree: UiTree, deps: UIWaitDependenci
   if (tree?.device) s.device = tree.device as DeviceInfo
   s.validSamples++
   const a = s.args, elements = tree && Array.isArray(tree.elements) ? tree.elements : []
-  const matches = matchingElements(elements, a.selector!)
+  const matches = collapseMatchedAncestors(elements, matchingElements(elements, a.selector!), a.resolveTapTarget)
   const device = waitDevice(s)
   if (a.rejectAmbiguous && matches.length > 1 && a.match?.index === undefined) return { status: 'timeout', ...(device ? { device } : {}), error: { code: 'AMBIGUOUS_TARGET' } }
   const index = typeof a.match?.index === 'number' ? a.match.index : undefined

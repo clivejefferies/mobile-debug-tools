@@ -1,6 +1,6 @@
 import type { UiSelector } from '../../contracts/selector.js'
 import type { UiElement } from '../model.js'
-import { _normalize, _isVisibleElement, _resolveActionableAncestor } from '../targeting/element-helpers.js'
+import { _normalize, _isVisibleElement, _resolveActionableAncestor, _isTapTargetActionable } from '../targeting/element-helpers.js'
 
 export type UICondition = 'exists' | 'not_exists' | 'visible' | 'clickable'
 export type ElementMatch = { el: UiElement; idx: number }
@@ -8,6 +8,15 @@ function matchesField(value: unknown, query: string | null | undefined, contains
   if (query === undefined || query === null) return true
   return contains ? _normalize(value).includes(_normalize(query)) : _normalize(value) === _normalize(query)
 }
+export function collapseMatchedAncestors(elements: UiElement[], matches: ElementMatch[], tap = false): ElementMatch[] {
+  if (!tap || matches.length <= 1) return matches
+  const matchedIndices = new Set(matches.map(m => m.idx))
+  return matches.filter(m => {
+    const ancestor = _resolveActionableAncestor(elements, m)
+    return !ancestor || ancestor.idx === m.idx || !matchedIndices.has(ancestor.idx)
+  })
+}
+
 export function matchingElements(elements: UiElement[], selector: UiSelector): ElementMatch[] {
   const matches: ElementMatch[] = []
   const contains = !!selector.contains
@@ -38,7 +47,7 @@ export function evaluateCondition(elements: UiElement[], matches: ElementMatch[]
   else if (condition === 'visible') met = !!chosen && waitVisible(chosen.el)
   else if (condition === 'clickable') {
     element = clickTarget(elements, chosen, tap)
-    met = !!element && waitVisible(element.el) && !!element.el.enabled && !!(element.el.clickable || element.el._interactable || element.el.focusable)
+    met = !!element && waitVisible(element.el) && !!element.el.enabled && !!(_isTapTargetActionable(element.el) || element.el._interactable)
   }
   if (tap && met && element && _isVisibleElement(element.el) && element.el.enabled !== false) {
     element = _resolveActionableAncestor(elements, element) ?? element
