@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "mobile-debug-mcp": {
+      "type": "local",
+      "command": [
+        "npx",
+        "--yes",
+        "mobile-debug-mcp@0.39.1",
+        "server"
+      ],
+      "enabled": true
+    }
+  }
+}

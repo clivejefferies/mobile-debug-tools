@@ -32,7 +32,24 @@ try {
   await writeFile(path.join(output, 'keep.txt'), 'existing user data')
   assert.notEqual(exportPlugin().status, 0, 'Existing destinations must not be overwritten or merged')
   assert.equal(await readFile(path.join(output, 'keep.txt'), 'utf8'), 'existing user data')
-  console.log('PASS Antigravity export: native inventory, shared skill/license, no foreign manifests, overwrite refusal')
+
+  const antigravityDir = path.join(root, 'agent-plugin/antigravity')
+  assert.deepEqual((await readdir(antigravityDir)).sort(), ['LICENSE', 'README.md', 'assets', 'mcp_config.json', 'plugin.json', 'skills'])
+  assert.deepEqual(await readFile(path.join(antigravityDir, skill)), await readFile(path.join(root, 'agent-plugin', skill)))
+
+  const opencodeDir = path.join(root, 'agent-plugin/opencode')
+  assert.deepEqual((await readdir(opencodeDir)).sort(), ['LICENSE', 'README.md', 'opencode.json', 'skills'])
+  const opencodeConfig = JSON.parse(await readFile(path.join(opencodeDir, 'opencode.json'), 'utf8'))
+  assert.equal(opencodeConfig.$schema, 'https://opencode.ai/config.json')
+  const opencodeServer = opencodeConfig.mcp['mobile-debug-mcp']
+  assert.equal(opencodeServer.type, 'local')
+  assert.equal(opencodeServer.enabled, true)
+  assert.deepEqual(opencodeServer.command.slice(0, 2), ['npx', '--yes'])
+  assert.equal(opencodeServer.command[3], 'server')
+  assert.deepEqual(await readFile(path.join(opencodeDir, skill)), await readFile(path.join(root, 'agent-plugin', skill)))
+  assert.deepEqual(await readFile(path.join(opencodeDir, 'LICENSE')), await readFile(path.join(root, 'LICENSE')))
+
+  console.log('PASS Antigravity export and committed Antigravity/OpenCode packages')
 } finally {
   await rm(temporary, { recursive: true, force: true })
 }
