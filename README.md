@@ -150,27 +150,53 @@ Members install from Customize. See [Cursor's plugin guide](https://cursor.com/d
 
 <summary>Antigravity</summary>
 
-Install the [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli),
-then clone this GitHub repository and export its plugin:
+Clone this repository and install the generated Antigravity-native package directly with the [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli):
 
 ```bash
 git clone https://github.com/clivejefferies/mobile-debug-tools.git
 cd mobile-debug-tools
-npm run package:antigravity -- "$PWD/antigravity-dist"
-agy plugin validate --strict "$PWD/antigravity-dist"
-agy plugin install "$PWD/antigravity-dist"
+agy plugin validate --strict ./agent-plugin/antigravity
+agy plugin install ./agent-plugin/antigravity
 agy plugin list --json
 ```
 
-No `npm install` is needed for the export script. Choose a new output directory;
-the exporter refuses to overwrite an existing one. Check the installed entry has
-one skill (`mobile-debug-mcp`) and one MCP server (`mobile-debug-mcp`), then start
-a new session and approve the specific MCP calls you intend to use.
+If you prefer not to use `agy`, copy `agent-plugin/antigravity` into `~/.gemini/config/plugins/mobile-debug-tools`. You can also export a standalone copy to a new directory with `npm run package:antigravity -- "$PWD/antigravity-dist"`.
 
-The Antigravity-only export avoids strict-validation warnings from the other
-clients' compatibility files. It uses `mcp_config.json` and the same pinned npm
-server and shared skill. GitHub/local installation does not require the
-Antigravity Marketplace interest form. See [Google's plugin guide](https://antigravity.google/docs/build-plugins).
+Check that the installed entry has one skill (`mobile-debug-mcp`) and one MCP server (`mobile-debug-mcp`), then start a new session and approve the specific MCP calls you intend to use.
+
+The Antigravity-native package avoids strict-validation warnings from the other clients' compatibility files. It uses `mcp_config.json` and the same pinned npm server and shared skill. GitHub/local installation does not require the Antigravity Marketplace interest form. See [Google's plugin guide](https://antigravity.google/docs/build-plugins).
+
+</details>
+
+<details>
+
+<summary>OpenCode</summary>
+
+OpenCode configures MCP servers in `opencode.json` and loads skills from `skills/<name>/SKILL.md`. Clone this repository and copy the generated OpenCode skill, then add the MCP entry from [agent-plugin/opencode/opencode.json](agent-plugin/opencode/opencode.json):
+
+```bash
+git clone https://github.com/clivejefferies/mobile-debug-tools.git
+cd mobile-debug-tools
+mkdir -p ~/.config/opencode/skills
+cp -R agent-plugin/opencode/skills/mobile-debug-mcp ~/.config/opencode/skills/
+```
+
+Add the `mobile-debug-mcp` server to `~/.config/opencode/opencode.json` (global) or `./opencode.json` (project-local) — or copy `agent-plugin/opencode/opencode.json` directly if you do not already have one:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "mobile-debug-mcp": {
+      "type": "local",
+      "command": ["npx", "--yes", "mobile-debug-mcp@0.39.1", "server"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Run `opencode mcp list` to confirm `mobile-debug-mcp` is registered, and start a new session so OpenCode discovers the skill and MCP tools.
 
 </details>
 
