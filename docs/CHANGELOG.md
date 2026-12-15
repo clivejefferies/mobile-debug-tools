@@ -8,6 +8,23 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [0.39.1]
+
+- Update the agent plugin to `0.0.11`, pinned to MCP `0.39.1`.
+
+- Fix element targeting and state resolution for nested controls (#118):
+  - Climb past non-clickable `enabled`/`focusable` layout wrappers in
+    `find_element` and `tap_element` to select the `clickable` parent (or
+    semantic tap target) instead of inner text labels or unclickable wrappers.
+  - Collapse matched descendant labels into their matching clickable parent in
+    `tap_element` (`resolveTapTarget`) so shared selectors do not trigger false
+    `AMBIGUOUS_TARGET` errors.
+  - Prefer non-container interactive controls over outer wrappers in
+    `expect_state` when multiple elements match a selector, raise the default
+    `stabilization_window_ms` from `1000` to `5000` for Android UI tree reads,
+    and preserve `observed_state` (`failure_code: "UNKNOWN"`) if a resolved
+    match times out before stabilizing.
+
 ## [0.39.0]
 
 - Update the agent plugin to `0.0.10`, pinned to MCP `0.39.0`.
