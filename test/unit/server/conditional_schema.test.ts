@@ -10,7 +10,7 @@ for (const name of conditionalTools) {
   const schema = toolDefinitions.find(tool => tool.name === name)!.inputSchema
   const validate = provider.getValidator(schema)
   const args = { platform: 'android', deviceId: 'emulator-5554', expectedState,
-    ...({ tap: { x: 1, y: 1 }, tap_element: { selector: { text: 'Go' } }, swipe: { x1: 1, y1: 1, x2: 2, y2: 2, duration: 100 }, type_text: { text: 'hello' }, press_back: {} }[name]) }
+    ...({ tap: { x: 1, y: 1 }, tap_element: { selector: { text: 'Go' } }, long_press: { x: 1, y: 1 }, swipe: { x1: 1, y1: 1, x2: 2, y2: 2, duration: 100 }, type_text: { text: 'hello' }, press_back: {} }[name]) }
   assert.equal(validate(args).valid, true, `${name} schema accepts valid guarded input`)
   assert.deepEqual(validateExpectedState(name, args), expectedState)
   for (const extra of [

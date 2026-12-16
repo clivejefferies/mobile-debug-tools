@@ -232,6 +232,7 @@ export type ActionFailureCode =
   | 'EXPECT_STATE_MISMATCH'
   | 'CONTROL_CONVERGENCE_FAILED'
   | 'SEMANTIC_MISMATCH'
+  | 'UNSUPPORTED_PLATFORM'
   | 'UNKNOWN'
 
 export interface RecoveryState {

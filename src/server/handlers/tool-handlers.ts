@@ -25,7 +25,7 @@ import {
 import { handleTerminateApp, handleResetAppData, handleInstallApp, handleBuildApp, handleBuildAndInstall, handleStartApp, handleRestartApp } from './manage.js'
 import { handleGetLogs, handleCaptureScreenshot, handleCaptureDebugSnapshot, handleGetUITree, handleGetCurrentScreen, handleGetScreenFingerprint, handleStartLogStream, handleReadLogStream, handleStopLogStream } from './observe.js'
 import { handleWaitForScreenChange, handleExpectScreen, handleExpectElementVisible, handleExpectState, handleAdjustControl, handleWaitForUI, handleWaitForUIChange, handleFindElement } from './interact.js'
-import { handleTap, handleTapElement, handleSwipe, handleScrollToElement, handleTypeText, handlePressBack } from './input.js'
+import { handleTap, handleTapElement, handleLongPress, handleSwipe, handleScrollToElement, handleTypeText, handlePressBack } from './input.js'
 import { handleRunJourney } from './journey.js'
 import { handleListDevices, handleGetSystemStatus, handleClassifyActionOutcome, handleGetNetworkActivity, handleSystemTrace } from './diagnostic.js'
 import { correlatedHandler } from './action-execution.js'
@@ -70,6 +70,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
   find_element: handleFindElement,
   tap: handleTap,
   tap_element: handleTapElement,
+  long_press: handleLongPress,
   run_journey: handleRunJourney,
   swipe: handleSwipe,
   scroll_to_element: handleScrollToElement,
@@ -89,7 +90,7 @@ for (const name of ['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint
 function resolveGuardDevice(name: string, args: ToolCallArgs) {
   const platform = args.platform as 'android' | 'ios' | undefined
   const deviceId = args.deviceId as string | undefined
-  const stored = name === 'tap_element' && typeof args.elementId === 'string'
+  const stored = (name === 'tap_element' || name === 'long_press') && typeof args.elementId === 'string'
     ? ToolsInteract.getResolvedElementTarget(args.elementId, platform, deviceId) : null
   return resolveTargetDevice(stored ?? { platform: platform === 'ios' ? 'ios' : 'android', deviceId })
 }
@@ -143,7 +144,7 @@ export async function handleToolCall(name: string, args: ToolCallArgs = {}, sign
   const started = performance.now()
   const measured: Record<string, number> = {}
   const addTiming = (response: ToolCallResult) => {
-    if (!['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'wait_for_ui', 'get_ui_tree', 'capture_screenshot', 'capture_debug_snapshot'].includes(name)) return finalizeCompactInteraction(name, args, response)
+    if (!['start_app', 'restart_app', 'tap', 'tap_element', 'long_press', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'wait_for_ui', 'get_ui_tree', 'capture_screenshot', 'capture_debug_snapshot'].includes(name)) return finalizeCompactInteraction(name, args, response)
     const item = response.content.find(item => item.type === 'text')
     if (item?.text) {
       try {
@@ -157,7 +158,7 @@ export async function handleToolCall(name: string, args: ToolCallArgs = {}, sign
   return withTiming(measured, async () => {
     try {
       if (!systemTraceToolNames.has(name)) validateExpectedState(name, args)
-      const guarded = ['start_app', 'terminate_app', 'restart_app', 'reset_app_data', 'install_app', 'build_and_install', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'adjust_control', 'run_journey', 'wait_for_ui', 'wait_for_ui_change', 'wait_for_screen_change', 'expect_screen', 'expect_element_visible', 'expect_state'].includes(name)
+      const guarded = ['start_app', 'terminate_app', 'restart_app', 'reset_app_data', 'install_app', 'build_and_install', 'tap', 'tap_element', 'long_press', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'adjust_control', 'run_journey', 'wait_for_ui', 'wait_for_ui_change', 'wait_for_screen_change', 'expect_screen', 'expect_element_visible', 'expect_state'].includes(name)
       if (guarded && (debuggerSessions.hasActiveSessions() || iosDebuggerSessions.hasActiveSessions())) {
         const device = await resolveGuardDevice(name, args)
         return dispatchGuarded(device, args, handler, addTiming)

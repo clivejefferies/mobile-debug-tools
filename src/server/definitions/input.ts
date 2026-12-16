@@ -1,4 +1,5 @@
 import { verificationModeJson, responseModeJson } from '../../contracts/execution-controls.js'
+import { LONG_PRESS_DEFAULT_DURATION_MS, LONG_PRESS_MAX_DURATION_MS, LONG_PRESS_MIN_DURATION_MS } from '../../contracts/target.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 
 export const inputTools: Tool[] = [
@@ -62,6 +63,57 @@ Failure Handling:
         verificationTimeoutMs: { type: 'number', minimum: 100, maximum: 60000 }
       },
       required: ['x', 'y']
+    }
+  },
+{
+    name: 'long_press',
+    description: `Purpose:
+Dispatch a bounded long-press gesture on a resolved element (elementId or selector) or screen coordinates (x, y).
+
+Inputs:
+- exactly one of: elementId, selector (with optional waitFor), or (x, y) coordinates
+- durationMs (optional integer, default ${LONG_PRESS_DEFAULT_DURATION_MS}, range ${LONG_PRESS_MIN_DURATION_MS}-${LONG_PRESS_MAX_DURATION_MS})
+- platform (optional: android or ios; iOS supports simulators via idb only)
+- deviceId (optional)
+
+Output Structure:
+- action_id, timestamp (ISO 8601), action_type: "long_press"
+- lifecycle_state: post-dispatch lifecycle state (pending_verification or failed)
+- source_module: runtime source of the action envelope
+- target.selector / target.resolved
+- duration_ms and capabilities ({ supported, platform, target_kind, reason? })
+- success = true when the long press was dispatched
+- failure_code/retryable when dispatch fails (e.g. UNSUPPORTED_PLATFORM, STALE_REFERENCE, ELEMENT_NOT_INTERACTABLE, DEBUGGER_PAUSED, ACTION_TIMEOUT)
+- ui_fingerprint_before/ui_fingerprint_after when available
+
+Recommended Usage:
+1. Resolve target via selector, elementId, or coordinates
+2. Call long_press
+3. Verify the semantic hold outcome (e.g. context menu or state change) with expect_element_visible or expect_state
+
+Verification Guidance:
+- Do not treat long_press.success as semantic outcome success; verify the resulting UI state with expect_*`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        elementId: { type: 'string', description: 'A unique element identifier returned by wait_for_ui' },
+        selector: { type: 'object', properties: { text: { type: 'string' }, resource_id: { type: 'string' }, accessibility_id: { type: 'string' }, contains: { type: 'boolean' } } },
+        waitFor: { type: 'object', properties: { condition: { type: 'string', enum: ['exists', 'visible', 'clickable'] }, timeoutMs: { type: 'number', minimum: 100, maximum: 10000 }, pollIntervalMs: { type: 'number', minimum: 50, maximum: 1000 }, match: { type: 'object', properties: { index: { type: 'number' } } } } },
+        x: { type: 'number', minimum: 0, description: 'X coordinate' },
+        y: { type: 'number', minimum: 0, description: 'Y coordinate' },
+        durationMs: { type: 'integer', minimum: LONG_PRESS_MIN_DURATION_MS, maximum: LONG_PRESS_MAX_DURATION_MS, default: LONG_PRESS_DEFAULT_DURATION_MS, description: 'Hold duration in ms' },
+        platform: { type: 'string', enum: ['android', 'ios'], description: 'Platform to long press on' },
+        deviceId: { type: 'string', description: 'Device Serial/UDID. Defaults to connected/booted device.' },
+        verificationMode: { ...verificationModeJson, default: 'full' },
+        responseMode: { ...responseModeJson, default: 'debug' },
+        actionTimeoutMs: { type: 'number', minimum: 100, maximum: 30000 },
+        verificationTimeoutMs: { type: 'number', minimum: 100, maximum: 60000 }
+      },
+      oneOf: [
+        { required: ['elementId'], not: { anyOf: [{ required: ['selector'] }, { required: ['x'] }, { required: ['y'] }] } },
+        { required: ['selector'], not: { anyOf: [{ required: ['elementId'] }, { required: ['x'] }, { required: ['y'] }] } },
+        { required: ['x', 'y'], not: { anyOf: [{ required: ['elementId'] }, { required: ['selector'] }] } }
+      ]
     }
   },
 {

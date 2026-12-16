@@ -2626,6 +2626,252 @@
     }
   },
   {
+    "name": "long_press",
+    "description": "Purpose:\nDispatch a bounded long-press gesture on a resolved element (elementId or selector) or screen coordinates (x, y).\n\nInputs:\n- exactly one of: elementId, selector (with optional waitFor), or (x, y) coordinates\n- durationMs (optional integer, default 800, range 300-5000)\n- platform (optional: android or ios; iOS supports simulators via idb only)\n- deviceId (optional)\n\nOutput Structure:\n- action_id, timestamp (ISO 8601), action_type: \"long_press\"\n- lifecycle_state: post-dispatch lifecycle state (pending_verification or failed)\n- source_module: runtime source of the action envelope\n- target.selector / target.resolved\n- duration_ms and capabilities ({ supported, platform, target_kind, reason? })\n- success = true when the long press was dispatched\n- failure_code/retryable when dispatch fails (e.g. UNSUPPORTED_PLATFORM, STALE_REFERENCE, ELEMENT_NOT_INTERACTABLE, DEBUGGER_PAUSED, ACTION_TIMEOUT)\n- ui_fingerprint_before/ui_fingerprint_after when available\n\nRecommended Usage:\n1. Resolve target via selector, elementId, or coordinates\n2. Call long_press\n3. Verify the semantic hold outcome (e.g. context menu or state change) with expect_element_visible or expect_state\n\nVerification Guidance:\n- Do not treat long_press.success as semantic outcome success; verify the resulting UI state with expect_*\n\nConditional input: optionally supply expectedState { snapshotSessionId, snapshotRevision, timeoutMs? } from a successful get_ui_tree on the same explicit platform/deviceId. A fresh normalized UI-tree check runs immediately before input, even with verification disabled. PRECONDITION_FAILED or PRECONDITION_UNAVAILABLE means no input was dispatched; inspect condition evidence and re-observe before deciding what to do next. Compact failures summarize the fresh condition evidence; use get_interaction_diagnostics with the returned diagnostics reference for the retained UI tree. This is not atomic with OS input delivery.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "elementId": {
+          "type": "string",
+          "description": "A unique element identifier returned by wait_for_ui"
+        },
+        "selector": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "resource_id": {
+              "type": "string"
+            },
+            "accessibility_id": {
+              "type": "string"
+            },
+            "contains": {
+              "type": "boolean"
+            }
+          }
+        },
+        "waitFor": {
+          "type": "object",
+          "properties": {
+            "condition": {
+              "type": "string",
+              "enum": [
+                "exists",
+                "visible",
+                "clickable"
+              ]
+            },
+            "timeoutMs": {
+              "type": "number",
+              "minimum": 100,
+              "maximum": 10000
+            },
+            "pollIntervalMs": {
+              "type": "number",
+              "minimum": 50,
+              "maximum": 1000
+            },
+            "match": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "description": "X coordinate"
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Y coordinate"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 5000,
+          "default": 800,
+          "description": "Hold duration in ms"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios"
+          ],
+          "description": "Platform to long press on"
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Device Serial/UDID. Defaults to connected/booted device."
+        },
+        "verificationMode": {
+          "type": "string",
+          "enum": [
+            "none",
+            "light",
+            "full"
+          ],
+          "default": "full"
+        },
+        "responseMode": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "debug"
+          ],
+          "default": "debug"
+        },
+        "actionTimeoutMs": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 30000
+        },
+        "verificationTimeoutMs": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 60000
+        },
+        "expectedState": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshotSessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshotRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 60000,
+              "default": 15000
+            }
+          },
+          "required": [
+            "snapshotSessionId",
+            "snapshotRevision"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "elementId"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "selector"
+                ]
+              },
+              {
+                "required": [
+                  "x"
+                ]
+              },
+              {
+                "required": [
+                  "y"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "selector"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "elementId"
+                ]
+              },
+              {
+                "required": [
+                  "x"
+                ]
+              },
+              {
+                "required": [
+                  "y"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "x",
+            "y"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "elementId"
+                ]
+              },
+              {
+                "required": [
+                  "selector"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "expectedState"
+            ]
+          },
+          "then": {
+            "required": [
+              "platform",
+              "deviceId"
+            ],
+            "properties": {
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ]
+              },
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S",
+                "not": {
+                  "enum": [
+                    "booted",
+                    "default"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
     "name": "swipe",
     "description": "Purpose:\nDispatch a swipe gesture on Android or iOS.\n\nInputs:\n- start and end coordinates\n- duration\n- platform/deviceId (optional)\n\nOutput Structure:\n- action_id, timestamp (ISO 8601), action_type\n- lifecycle_state: post-dispatch lifecycle state (pending_verification or failed)\n- source_module: runtime source of the action envelope\n- target.selector = { x1, y1, x2, y2, duration }\n- success = true when the swipe was dispatched\n- failure_code/retryable when dispatch fails\n- ui_fingerprint_before/ui_fingerprint_after when available\n\nRecommended Usage:\n1. Determine swipe coordinates\n2. Call swipe\n3. If needed, wait for transition using wait_for_*\n4. Verify with expect_screen or expect_element_visible when a deterministic outcome is expected\n\nVerification Guidance:\n- Swipe outcomes are less predictable; choose the most specific verifier available for the intended effect\n- Follow RESOLVE → ACT → WAIT (if needed) → EXPECT\n- Do not use wait_for_* alone as final verification when an applicable expect_* tool exists\n\nFailure Handling:\n- ACTION_TIMEOUT → retry only when retryable=true (dispatch_started=false); if dispatch_started=true, observe the screen before acting again\n- UNKNOWN → capture a snapshot and stop\n\nConditional input: optionally supply expectedState { snapshotSessionId, snapshotRevision, timeoutMs? } from a successful get_ui_tree on the same explicit platform/deviceId. A fresh normalized UI-tree check runs immediately before input, even with verification disabled. PRECONDITION_FAILED or PRECONDITION_UNAVAILABLE means no input was dispatched; inspect condition evidence and re-observe before deciding what to do next. Compact failures summarize the fresh condition evidence; use get_interaction_diagnostics with the returned diagnostics reference for the retained UI tree. This is not atomic with OS input delivery.\nCompact results summarize observations, condition trees, state deltas and readiness probe evidence within a byte budget. Use get_interaction_diagnostics with the returned diagnostics session_id/result_id to retrieve the original result without replaying input. Debug output is unchanged.\nResults include device_readiness with timestamped device blocker evidence. Android reports supported power/keyguard signals; iOS signals may be unknown or explicitly unsupported. Launch/input dispatch success does not establish app visibility or input readiness. No automatic unlock or wake is performed.",
     "inputSchema": {

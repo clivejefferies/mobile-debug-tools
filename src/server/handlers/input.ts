@@ -1,7 +1,7 @@
 import type { UiSelector as ExpectElementSelectorArg } from '../../contracts/selector.js'
 import { measure } from '../../utils/timing.js'
 import { runWithBudget } from '../../utils/operation-budget.js'
-import { tapElementControlsSchema } from '../schemas/journey-schema.js'
+import { tapElementControlsSchema, longPressControlsSchema } from '../../contracts/target.js'
 import { notifyActionStart } from '../../interact/conditional-action.js'
 
 import { ToolsInteract } from '../../interact/index.js'
@@ -167,8 +167,68 @@ export async function executePressBack(args: ToolCallArgs) {
   })
   return wrapResponse(result)
 }
+export async function executeLongPress(args: ToolCallArgs) {
+  const controls = longPressControlsSchema.safeParse({
+    elementId: args.elementId,
+    selector: args.selector,
+    waitFor: args.waitFor,
+    x: args.x,
+    y: args.y,
+    durationMs: args.durationMs
+  })
+  if (!controls.success) throw new Error(`INVALID_ARGUMENT: ${controls.error.message}`)
+  const { elementId, x, y, durationMs } = controls.data
+  const selector = controls.data.selector as ExpectElementSelectorArg | undefined
+  const platform = getStringArg(args, 'platform') as PlatformArg | undefined
+  const deviceId = getStringArg(args, 'deviceId')
+  const { verificationMode, actionTimeoutMs } = interactionControls(args)
+
+  let resolvedId = elementId
+  let freshTree: import('../../interact/observation.js').UiTree | undefined
+  if (selector) {
+    const waitFor = controls.data.waitFor
+    const targetStarted = performance.now()
+    const resolutionTimeoutMs = waitFor?.timeoutMs ?? actionTimeoutMs ?? 5000
+    const resolution = (await withObservationContext({ stepId: args._stepId as string | undefined, purpose: 'target' }, () =>
+      measure('target_resolution_ms', () => runWithBudget(resolutionTimeoutMs, () => ToolsInteract.waitForUIHandler({
+        selector,
+        condition: waitFor?.condition ?? 'clickable',
+        timeout_ms: resolutionTimeoutMs,
+        poll_interval_ms: waitFor?.pollIntervalMs ?? 100,
+        match: waitFor?.match,
+        singleObservation: true,
+        singleAttempt: !waitFor,
+        rejectAmbiguous: !waitFor,
+        resolveTapTarget: true,
+        platform,
+        deviceId
+      })))))!
+    recordObservationEvent({ step_id: args._stepId as string | undefined, purpose: 'target', target_resolution_ms: performance.now() - targetStarted, target_resolution_outcome: resolution.status })
+    if (resolution.status !== 'success' || !resolution.element?.elementId) {
+      return wrapResponse({ success: false, action_type: 'long_press', duration_ms: durationMs, failure_code: resolution.error?.code ?? 'ELEMENT_NOT_FOUND', retryable: true })
+    }
+    resolvedId = resolution.element.elementId
+    freshTree = resolution._tree
+  }
+  notifyActionStart()
+  if (freshTree) recordObservationConsumer(freshTree, 'target', args._stepId as string | undefined)
+  const res = await measure('dispatch_ms', () => ToolsInteract.longPressHandler({
+    elementId: resolvedId,
+    x,
+    y,
+    durationMs,
+    freshTree,
+    verificationMode,
+    timeoutMs: actionTimeoutMs,
+    platform,
+    deviceId
+  }))
+  return wrapResponse(res)
+}
+
 export const handleTap = actionHandler('tap', executeTap)
 export const handleTapElement = actionHandler('tap_element', executeTapElement)
+export const handleLongPress = actionHandler('long_press', executeLongPress)
 export const handleSwipe = actionHandler('swipe', executeSwipe)
 export const handleScrollToElement = actionHandler('scroll_to_element', executeScrollToElement)
 export const handleTypeText = actionHandler('type_text', executeTypeText)

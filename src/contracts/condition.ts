@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const conditionalTools = new Set(['tap', 'tap_element', 'swipe', 'type_text', 'press_back'])
+export const conditionalTools = new Set(['tap', 'tap_element', 'long_press', 'swipe', 'type_text', 'press_back'])
 export const expectedStateSchema = z.object({
   snapshotSessionId: z.string().min(1),
   snapshotRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

@@ -1,5 +1,24 @@
-import type { UIElementState, UIElementSemanticMetadata } from '../types.js'
+import type { ActionFailureCode, DeviceInfo, UIElementState, UIElementSemanticMetadata } from '../types.js'
 export interface ScreenFingerprintResponse { fingerprint: string | null }
+
+export interface LongPressCapabilities {
+  supported: boolean
+  platform: 'android' | 'ios'
+  target_kind: 'emulator' | 'simulator' | 'physical'
+  reason?: string
+}
+
+export interface LongPressResponse {
+  device: DeviceInfo
+  success: boolean
+  x: number
+  y: number
+  duration_ms: number
+  capabilities: LongPressCapabilities
+  failure_code?: ActionFailureCode
+  retryable?: boolean
+  error?: string
+}
 
 export interface UiElement {
   text?: string | null
@@ -15,6 +34,8 @@ export interface UiElement {
   class?: string | null
   bounds?: number[] | null
   clickable?: boolean
+  longClickable?: boolean
+  long_clickable?: boolean
   enabled?: boolean
   focusable?: boolean
   visible?: boolean

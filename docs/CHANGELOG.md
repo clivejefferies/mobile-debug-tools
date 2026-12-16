@@ -10,6 +10,11 @@ All notable changes to the **Mobile Debug MCP** project will be documented in th
 
 ## [0.39.1]
 
+- Add `long_press` MCP tool for bounded long-press gestures across Android and iOS (#86):
+  - Accepts `elementId`, `selector` (+ optional `waitFor`), or `(x, y)` coordinates with `durationMs` defaulting to `800` ms (`[300, 5000]`).
+  - Integrates `expectedState` conditional-input checks, debugger pause guards, operation-budget subprocess timeouts, compact interaction responses, and explicit `capabilities` reporting.
+  - Dispatches via `adb shell input swipe` on Android and `idb ui tap --duration` on iOS simulators; rejects physical iOS devices before dispatch with `UNSUPPORTED_PLATFORM`.
+
 - Update the agent plugin to `0.0.11`, pinned to MCP `0.39.1`.
 
 - Fix element targeting and state resolution for nested controls (#118):

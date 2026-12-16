@@ -2,6 +2,7 @@ import { evidenceDispatch } from '../observe/evidence.js'
 import { beforeInputDispatch } from './conditional-action.js'
 import { markDispatchStarted } from '../utils/operation-budget.js'
 import { TapResponse, SwipeResponse, TypeTextResponse, PressBackResponse } from "../types.js"
+import type { LongPressResponse, LongPressCapabilities } from "./model.js"
 import { execAdb, getAndroidDeviceMetadata, getDeviceInfo } from "../utils/android/utils.js"
 import { AndroidObserve } from "../observe/index.js"
 import { scrollToElementShared } from "../utils/ui/index.js"
@@ -35,6 +36,28 @@ export class AndroidInteract {
       return { device: deviceInfo, success: true, start: [x1, y1], end: [x2, y2], duration }
     } catch (e) {
       return { device: deviceInfo, success: false, start: [x1, y1], end: [x2, y2], duration, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /** Dispatch a bounded long-press gesture on Android via same-coordinate `input swipe`. */
+  async longPress(x: number, y: number, durationMs: number, deviceId?: string, timeoutMs?: number): Promise<LongPressResponse> {
+    const metadata = await getAndroidDeviceMetadata("", deviceId)
+    const deviceInfo = getDeviceInfo(deviceId || 'default', metadata)
+    const capabilities: LongPressCapabilities = {
+      supported: true,
+      platform: 'android',
+      target_kind: deviceInfo.simulator ? 'emulator' : 'physical'
+    }
+
+    try {
+      await beforeInputDispatch('android', deviceInfo.id)
+      markDispatchStarted()
+      await evidenceDispatch({ platform: 'android', id: deviceInfo.id }, () =>
+        execAdb(['shell', 'input', 'swipe', x.toString(), y.toString(), x.toString(), y.toString(), durationMs.toString()], deviceId, { timeout: timeoutMs })
+      )
+      return { device: deviceInfo, success: true, x, y, duration_ms: durationMs, capabilities }
+    } catch (e) {
+      return { device: deviceInfo, success: false, x, y, duration_ms: durationMs, capabilities, error: e instanceof Error ? e.message : String(e) }
     }
   }
 

@@ -207,6 +207,7 @@ function mapFailureCodeToFailureClass(code: ActionFailureCode): FailureClass {
     case 'TIMEOUT':
     case 'ACTION_REJECTED':
     case 'NAVIGATION_NO_CHANGE':
+    case 'UNSUPPORTED_PLATFORM':
     case 'UNKNOWN':
       return 'ExecutionFailure'
     case 'VERIFICATION_FAILED':

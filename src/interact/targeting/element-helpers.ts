@@ -126,10 +126,18 @@ export function _isVisibleElement(el: UiElement): boolean {
     return !!el.visible && !!bounds && bounds[2] > bounds[0] && bounds[3] > bounds[1]
   }
 
+function _hasPointerCapability(el: UiElement, platform?: 'android' | 'ios', mode: 'tap' | 'long_press' = 'tap'): boolean {
+    if (el.clickable || (mode === 'long_press' && (el.longClickable || el.long_clickable))) return true
+    if (platform !== 'ios' || !el.semantic) return false
+    const supportedActions = Array.isArray(el.semantic.supported_actions) ? el.semantic.supported_actions.map(_normalize) : []
+    return Boolean(el.semantic.is_clickable || supportedActions.includes('tap') || (mode === 'long_press' && (supportedActions.includes('long_press') || supportedActions.includes('longpress'))))
+  }
+
 export function _isTapActionable(
     el: UiElement,
     storedStableId?: string | null,
-    platform?: 'android' | 'ios'
+    platform?: 'android' | 'ios',
+    mode: 'tap' | 'long_press' = 'tap'
   ): { actionable: boolean, failureCode?: ActionFailureCode, reason?: string } {
     if (!_isVisibleElement(el)) {
       return { actionable: false, failureCode: 'ELEMENT_NOT_INTERACTABLE', reason: 'element is not visible' }
@@ -139,13 +147,8 @@ export function _isTapActionable(
       return { actionable: false, failureCode: 'ELEMENT_NOT_INTERACTABLE', reason: 'element is disabled' }
     }
 
-    const semanticTapActionable = !!el.semantic && (
-      el.semantic.is_clickable ||
-      (Array.isArray(el.semantic.supported_actions) && el.semantic.supported_actions.some((action) => _normalize(action) === 'tap'))
-    )
-
-    if (!el.clickable && !(platform === 'ios' && semanticTapActionable)) {
-      return { actionable: false, failureCode: 'ELEMENT_NOT_INTERACTABLE', reason: 'element is not clickable' }
+    if (!_hasPointerCapability(el, platform, mode)) {
+      return { actionable: false, failureCode: 'ELEMENT_NOT_INTERACTABLE', reason: mode === 'long_press' ? 'element is not clickable or long-clickable' : 'element is not clickable' }
     }
 
     if (storedStableId) {
