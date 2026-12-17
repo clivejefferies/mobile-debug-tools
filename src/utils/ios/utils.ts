@@ -297,3 +297,52 @@ export async function listIOSDevices(appId?: string): Promise<DeviceInfo[]> {
     })
   })
 }
+
+/** Detect a connected physical iOS device by UDID via devicectl or xctrace. */
+export async function findPhysicalIOSDevice(deviceId?: string): Promise<DeviceInfo | null> {
+  if (!deviceId || deviceId === 'booted') return null
+  const byDevicectl = await new Promise<DeviceInfo | null>((resolve) => {
+    execFile(getXcrunCmd(), ['devicectl', 'list', 'devices', '--json-output', '-'], { timeout: remainingBudget(3000), killSignal: 'SIGKILL' }, (err, stdout) => {
+      if (err || !stdout) return resolve(null)
+      try {
+        const parsed = JSON.parse(stdout) as { result?: { devices?: Array<{ identifier?: string; hardwareProperties?: { udid?: string; platform?: string; marketingName?: string }; deviceProperties?: { name?: string; osVersionNumber?: string } }> } }
+        const devices = parsed.result?.devices ?? []
+        const match = devices.find(d => d.hardwareProperties?.udid === deviceId || d.identifier === deviceId)
+        if (!match) return resolve(null)
+        return resolve({
+          platform: 'ios',
+          id: match.hardwareProperties?.udid || deviceId,
+          osVersion: match.deviceProperties?.osVersionNumber || 'Unknown',
+          model: match.hardwareProperties?.marketingName || match.deviceProperties?.name || 'iOS Device',
+          simulator: false
+        })
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+  if (byDevicectl) return byDevicectl
+
+  return new Promise<DeviceInfo | null>((resolve) => {
+    execFile(getXcrunCmd(), ['xctrace', 'list', 'devices'], { timeout: remainingBudget(3000), killSignal: 'SIGKILL' }, (err, stdout) => {
+      if (err || !stdout) return resolve(null)
+      const lines = stdout.split('\n')
+      let inDevices = false
+      for (const raw of lines) {
+        const line = raw.trim()
+        if (line === '== Devices ==') { inDevices = true; continue }
+        if (line.startsWith('== ')) { inDevices = false; continue }
+        if (!inDevices || !line.includes(`(${deviceId})`)) continue
+        const m = line.match(/^(.+?)\s*(?:\(([^)]+)\)\s*)?\(([^)]+)\)$/)
+        return resolve({
+          platform: 'ios',
+          id: deviceId,
+          osVersion: m?.[2] || 'Unknown',
+          model: m?.[1]?.trim() || 'iOS Device',
+          simulator: false
+        })
+      }
+      resolve(null)
+    })
+  })
+}

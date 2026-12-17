@@ -8,11 +8,11 @@ function matchesField(value: unknown, query: string | null | undefined, contains
   if (query === undefined || query === null) return true
   return contains ? _normalize(value).includes(_normalize(query)) : _normalize(value) === _normalize(query)
 }
-export function collapseMatchedAncestors(elements: UiElement[], matches: ElementMatch[], tap = false): ElementMatch[] {
+export function collapseMatchedAncestors(elements: UiElement[], matches: ElementMatch[], tap = false, mode: 'tap' | 'long_press' = 'tap'): ElementMatch[] {
   if (!tap || matches.length <= 1) return matches
   const matchedIndices = new Set(matches.map(m => m.idx))
   return matches.filter(m => {
-    const ancestor = _resolveActionableAncestor(elements, m)
+    const ancestor = _resolveActionableAncestor(elements, m, mode)
     return !ancestor || ancestor.idx === m.idx || !matchedIndices.has(ancestor.idx)
   })
 }
@@ -33,12 +33,12 @@ function selectedMatch(matches: ElementMatch[], index?: number) {
   if (!matches.length) return null
   return index === undefined ? matches[0] : index >= 0 && index < matches.length ? matches[index] : null
 }
-function clickTarget(elements: UiElement[], chosen: ElementMatch | null, tap: boolean) {
+function clickTarget(elements: UiElement[], chosen: ElementMatch | null, tap: boolean, mode: 'tap' | 'long_press' = 'tap') {
   if (!chosen) return null
   if (tap && (!_isVisibleElement(chosen.el) || chosen.el.enabled === false)) return chosen
-  return _resolveActionableAncestor(elements, chosen) || chosen
+  return _resolveActionableAncestor(elements, chosen, mode) || chosen
 }
-export function evaluateCondition(elements: UiElement[], matches: ElementMatch[], condition: UICondition, index?: number, tap = false) {
+export function evaluateCondition(elements: UiElement[], matches: ElementMatch[], condition: UICondition, index?: number, tap = false, mode: 'tap' | 'long_press' = 'tap') {
   const chosen = selectedMatch(matches, index)
   let element = chosen
   let met = false
@@ -46,11 +46,11 @@ export function evaluateCondition(elements: UiElement[], matches: ElementMatch[]
   else if (condition === 'not_exists') met = index !== undefined ? chosen === null : matches.length === 0
   else if (condition === 'visible') met = !!chosen && waitVisible(chosen.el)
   else if (condition === 'clickable') {
-    element = clickTarget(elements, chosen, tap)
-    met = !!element && waitVisible(element.el) && !!element.el.enabled && !!(_isTapTargetActionable(element.el) || element.el._interactable)
+    element = clickTarget(elements, chosen, tap, mode)
+    met = !!element && waitVisible(element.el) && !!element.el.enabled && !!(_isTapTargetActionable(element.el, mode) || element.el._interactable)
   }
   if (tap && met && element && _isVisibleElement(element.el) && element.el.enabled !== false) {
-    element = _resolveActionableAncestor(elements, element) ?? element
+    element = _resolveActionableAncestor(elements, element, mode) ?? element
   }
   return { met, element }
 }

@@ -232,6 +232,7 @@ export type ActionFailureCode =
   | 'EXPECT_STATE_MISMATCH'
   | 'CONTROL_CONVERGENCE_FAILED'
   | 'SEMANTIC_MISMATCH'
+  | 'UNSUPPORTED_PLATFORM'
   | 'UNKNOWN'
 
 export interface RecoveryState {
@@ -274,6 +275,7 @@ export interface ResolutionAlternate {
     bottom: number;
   } | null;
   clickable: boolean;
+  longClickable?: boolean;
   enabled: boolean;
   score: number;
   reason: string;
@@ -299,6 +301,7 @@ export interface FindElementElement {
     bottom: number;
   } | null;
   clickable: boolean;
+  longClickable?: boolean;
   enabled: boolean;
   stable_id?: string | null;
   role?: string | null;

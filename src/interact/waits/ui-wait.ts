@@ -27,11 +27,11 @@ function inspectObservation(s: UIWaitState, tree: UiTree, deps: UIWaitDependenci
   if (tree?.device) s.device = tree.device as DeviceInfo
   s.validSamples++
   const a = s.args, elements = tree && Array.isArray(tree.elements) ? tree.elements : []
-  const matches = collapseMatchedAncestors(elements, matchingElements(elements, a.selector!), a.resolveTapTarget)
+  const matches = collapseMatchedAncestors(elements, matchingElements(elements, a.selector!), a.resolveTapTarget, a.actionMode)
   const device = waitDevice(s)
   if (a.rejectAmbiguous && matches.length > 1 && a.match?.index === undefined) return { status: 'timeout', ...(device ? { device } : {}), error: { code: 'AMBIGUOUS_TARGET' } }
   const index = typeof a.match?.index === 'number' ? a.match.index : undefined
-  const condition = evaluateCondition(elements, matches, a.condition, index, a.resolveTapTarget)
+  const condition = evaluateCondition(elements, matches, a.condition, index, a.resolveTapTarget, a.actionMode)
   const platform = tree?.device?.platform === 'ios' ? 'ios' : a.platform || 'android'
   const deviceId = tree?.device?.id || a.deviceId
   s.count = matches.length; s.met = condition.met

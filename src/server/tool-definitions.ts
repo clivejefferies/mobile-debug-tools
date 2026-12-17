@@ -43,6 +43,7 @@ const baseOrder = [
   "find_element",
   "tap",
   "tap_element",
+  "long_press",
   "swipe",
   "scroll_to_element",
   "type_text",

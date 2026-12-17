@@ -1,7 +1,7 @@
 export interface AndroidXMLNode {
   [key: string]: unknown
   '@_class'?: string; '@_text'?: string; '@_content-desc'?: string; '@_resource-id'?: string; '@_bounds'?: string
-  '@_clickable'?: string | boolean; '@_enabled'?: string | boolean; '@_visible-to-user'?: string | boolean
+  '@_clickable'?: string | boolean; '@_long-clickable'?: string | boolean; '@_enabled'?: string | boolean; '@_visible-to-user'?: string | boolean
   node?: AndroidXMLNode | AndroidXMLNode[]
 }
 import { UIElement, UIElementSemanticMetadata, UIElementState, UIResolutionSelector, SelectorConfidence } from "../../types.js"
@@ -73,7 +73,7 @@ export function buildAndroidSelector(text: string | null, contentDescription: st
   return null
 }
 
-export function buildAndroidSemantic(clickable: boolean, className: string, role: string | null): UIElementSemanticMetadata {
+export function buildAndroidSemantic(clickable: boolean, className: string, role: string | null, longClickable = false): UIElementSemanticMetadata {
   const semantic: UIElementSemanticMetadata = {
     is_clickable: clickable,
     is_container: /recyclerview|scroll|layout|viewgroup|frame/.test(className)
@@ -99,6 +99,10 @@ export function buildAndroidSemantic(clickable: boolean, className: string, role
     semantic.state_shape = 'discrete'
   } else if (clickable) {
     semantic.supported_actions = ['tap']
+  }
+
+  if (longClickable) {
+    semantic.supported_actions = [...(semantic.supported_actions ?? []), 'long_press']
   }
 
   return semantic
@@ -141,7 +145,7 @@ export function traverseNode(node: AndroidXMLNode, elements: UIElement[], parent
   let currentIndex = -1;
 
   if (node['@_class']) {
-    const { text, contentDescription, clickable, className, bounds, state, role, resourceId, stableId, testTag, selector, semantic, isUseful } = describeNode(node)
+    const { text, contentDescription, clickable, longClickable, className, bounds, state, role, resourceId, stableId, testTag, selector, semantic, isUseful } = describeNode(node)
 
     if (isUseful) {
       const element: UIElement = {
@@ -150,6 +154,7 @@ export function traverseNode(node: AndroidXMLNode, elements: UIElement[], parent
         type: className,
         resourceId,
         clickable,
+        ...(longClickable ? { longClickable: true } : {}),
         enabled: node['@_enabled'] === 'true',
         visible: true,
         bounds,
@@ -223,6 +228,7 @@ function describeNode(node: AndroidXMLNode) {
   const text = node['@_text'] || null;
   const contentDescription = node['@_content-desc'] || null;
   const clickable = node['@_clickable'] === 'true';
+  const longClickable = parseBooleanAttr(node['@_long-clickable']) === true;
   const className = String(node['@_class'] || 'unknown');
   const bounds = parseBounds(node['@_bounds'] || '[0,0][0,0]');
   const state = extractAndroidState(node);
@@ -231,9 +237,9 @@ function describeNode(node: AndroidXMLNode) {
   const stableId = resourceId ?? (typeof contentDescription === 'string' && contentDescription.trim().length > 0 ? contentDescription : null)
   const testTag = stableId
   const selector = buildAndroidSelector(text, contentDescription, resourceId, normalizeClassName(className))
-  const semantic = buildAndroidSemantic(clickable, normalizeClassName(className), role)
+  const semantic = buildAndroidSemantic(clickable, normalizeClassName(className), role, longClickable)
 
-  const isUseful = clickable || (text && text.length > 0) || (contentDescription && contentDescription.length > 0);
+  const isUseful = clickable || longClickable || (text && text.length > 0) || (contentDescription && contentDescription.length > 0);
 
-  return { text, contentDescription, clickable, className, bounds, state, role, resourceId, stableId, testTag, selector, semantic, isUseful }
+  return { text, contentDescription, clickable, longClickable, className, bounds, state, role, resourceId, stableId, testTag, selector, semantic, isUseful }
 }

@@ -228,7 +228,7 @@ else process.exit(1)
       assert.match(result.error.message, /INVALID_ARGUMENT/)
     }
     for (const tool of toolDefinitions) {
-      assert.equal(!!tool.inputSchema.properties.expectedState, ['tap', 'tap_element', 'swipe', 'type_text', 'press_back'].includes(tool.name))
+      assert.equal(!!tool.inputSchema.properties.expectedState, ['tap', 'tap_element', 'long_press', 'swipe', 'type_text', 'press_back'].includes(tool.name))
     }
     for (const responseMode of ['compact', 'debug']) {
       const expectedState = baseline()

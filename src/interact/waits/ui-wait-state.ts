@@ -11,7 +11,7 @@ export interface UIWaitInput {
   selector?: UiSelector; condition?: UICondition; timeout_ms?: number; poll_interval_ms?: number
   match?: { index?: number }; retry?: { max_attempts?: number; backoff_ms?: number }
   platform?: 'android' | 'ios'; deviceId?: string; singleObservation?: boolean; singleAttempt?: boolean
-  rejectAmbiguous?: boolean; resolveTapTarget?: boolean
+  rejectAmbiguous?: boolean; resolveTapTarget?: boolean; actionMode?: 'tap' | 'long_press'
 }
 export interface UIWaitDependencies {
   clock?: Clock
@@ -29,7 +29,7 @@ export function createUIWait(input: UIWaitInput, clock: Clock = systemClock) {
   const requestedIndex = typeof input.match?.index === 'number' ? input.match.index : null
   const args = { condition: 'exists' as UICondition, timeout_ms: 60000, poll_interval_ms: 300,
     retry: { max_attempts: 1, backoff_ms: 0 }, singleObservation: false, singleAttempt: false,
-    rejectAmbiguous: false, resolveTapTarget: false, ...input }
+    rejectAmbiguous: false, resolveTapTarget: false, actionMode: 'tap' as 'tap' | 'long_press', ...input }
   // Explicit undefined values have the same defaults as destructured handler parameters.
   if (args.condition === undefined) args.condition = 'exists'
   if (args.timeout_ms === undefined) args.timeout_ms = 60000

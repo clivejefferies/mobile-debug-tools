@@ -3,7 +3,7 @@ import { interactionDiagnostics } from './interaction-diagnostics.js'
 import { object, pick, boundedValue, boundedState, observedState, deltaSummary, type Payload } from './compact-state.js'
 import type { ToolCallArgs, ToolCallResult } from '../common.js'
 
-export const compactInteractionTools = new Set(['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'run_journey'])
+export const compactInteractionTools = new Set(['start_app', 'restart_app', 'tap', 'tap_element', 'long_press', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'run_journey'])
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 // IDs are preserved verbatim; their allowance counts the UTF-8 wire encoding.
 const idBytes = (value: unknown) => bytes(String(value ?? '')) - 2

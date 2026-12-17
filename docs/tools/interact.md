@@ -9,7 +9,7 @@ for the distinction between execution, synchronization, and verification.
 ## On this page
 
 - Find a target: [find_element](#find_element), [wait_for_ui](#wait_for_ui).
-- Act on it: [basic input](#tap--swipe--type_text--press_back), [tap_element](#tap_element), [scroll_to_element](#scroll_to_element), [adjust_control](#adjust_control).
+- Act on it: [basic input](#tap--swipe--type_text--press_back), [tap_element](#tap_element), [long_press](#long_press), [scroll_to_element](#scroll_to_element), [adjust_control](#adjust_control).
 - Wait for change: [screen changes](#wait_for_screen_change), [UI changes](#wait_for_ui_change), [readiness-aware waits](#readiness-aware-waits).
 - Verify the outcome: [screen](#expect_screen), [visible element](#expect_element_visible), [control state](#expect_state).
 - Control execution: [conditional actions](#conditional-actions), [verification modes and journeys](#interaction-execution-controls-rfc-018).
@@ -21,7 +21,7 @@ distinguished.
 
 ## Conditional actions
 
-`tap`, `tap_element`, and `swipe` (Android/iOS), plus Android `type_text` and
+`tap`, `tap_element`, `long_press`, and `swipe` (Android/iOS), plus Android `type_text` and
 `press_back`, accept an optional expected UI snapshot. Journey `tap` steps accept
 it per step. Other tools and step types reject `expectedState` rather than ignore
 it; it is not supported in journey defaults or on the journey itself.
@@ -165,6 +165,19 @@ Preferred verification:
 Use `wait_for_screen_change` only when a visible transition is the expected outcome. If a button should trigger an API request but the screen should stay the same, rely on `action_type` plus classification first.
 For backend-only actions, prefer comparing `get_screen_fingerprint` before/after and collect `get_network_activity` immediately after the action only if the result is still ambiguous; do not wait on `wait_for_screen_change` if no visible transition is expected.
 Use `wait_for_ui_change` when the screen stays in place but visible text or element state should change.
+
+---
+
+## long_press
+
+Dispatch a bounded long-press gesture on a resolved element (`elementId` or `selector` with optional `waitFor`) or screen coordinates (`x`, `y`).
+
+- **Duration**: `durationMs` defaults to `800` ms (bounded `[300, 5000]` ms).
+- **Platform support & capabilities**:
+  - Android emulators and physical devices: `adb shell input swipe x y x y <durationMs>`.
+  - iOS simulators: `idb ui tap x y --duration <seconds>` (requires `idb` and `SimulatorKit.framework` accessible to `idb`).
+  - iOS physical devices: rejected before dispatch (`failure_code: "UNSUPPORTED_PLATFORM"`, `retryable: false`, `capabilities.supported: false`).
+- **Verification**: Reports `lifecycle_state: "pending_verification"` and execution/fingerprint evidence; verify semantic hold outcomes (such as a context menu or state change) with `expect_element_visible`, `expect_state`, or `wait_for_ui_change`.
 
 ---
 
