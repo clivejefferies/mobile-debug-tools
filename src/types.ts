@@ -275,6 +275,7 @@ export interface ResolutionAlternate {
     bottom: number;
   } | null;
   clickable: boolean;
+  longClickable?: boolean;
   enabled: boolean;
   score: number;
   reason: string;
@@ -300,6 +301,7 @@ export interface FindElementElement {
     bottom: number;
   } | null;
   clickable: boolean;
+  longClickable?: boolean;
   enabled: boolean;
   stable_id?: string | null;
   role?: string | null;

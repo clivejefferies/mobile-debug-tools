@@ -25,6 +25,7 @@ import { isDispatchStarted, rethrowBudgetExpired } from '../utils/operation-budg
 import { AndroidInteract } from './android.js';
 import { iOSInteract } from './ios.js';
 import { executeLongPressAction, type LongPressActionInput } from './long-press.js';
+import { findPhysicalIOSDevice, listIOSDevices } from '../utils/ios/utils.js';
 export { AndroidInteract, iOSInteract };
 
 import { resolveTargetDevice, withResolvedDevice } from '../utils/resolve-device.js'
@@ -168,6 +169,13 @@ export class ToolsInteract {
       currentResolved: (elements, platform, deviceId, handle) => ToolsInteract._findCurrentResolvedElement(elements, platform, deviceId, handle),
       targetFromElement: (id, element, index) => ToolsInteract._resolvedTargetFromElement(id, element, index),
       dispatch: async (platform, x, y, durationMs, deviceId, timeoutMs) => {
+        if (platform === 'ios' && deviceId && deviceId !== 'booted') {
+          const sims = await listIOSDevices()
+          if (!sims.some(d => d.id === deviceId)) {
+            const physical = await findPhysicalIOSDevice(deviceId)
+            if (physical) return new iOSInteract().longPress(x, y, durationMs, deviceId)
+          }
+        }
         const { interact, resolved } = await ToolsInteract.getInteractionService(platform, deviceId)
         return await withResolvedDevice(resolved, () => interact.longPress!(x, y, durationMs, resolved.id, timeoutMs))
       }

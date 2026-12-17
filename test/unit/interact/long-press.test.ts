@@ -8,6 +8,9 @@ import { iOSInteract } from '../../../src/interact/ios.js'
 import type { ResolvedUiElementContext, UiElement } from '../../../src/interact/model.js'
 import type { UiTree } from '../../../src/interact/observation.js'
 import { runWithBudget } from '../../../src/utils/operation-budget.js'
+import { traverseNode } from '../../../src/utils/android/ui-tree.js'
+import { evaluateCondition } from '../../../src/interact/waits/ui-wait-condition.js'
+import type { UIElement } from '../../../src/types.js'
 
 function baseDeps(overrides: Partial<LongPressDeps> = {}): LongPressDeps {
   return {
@@ -173,6 +176,10 @@ if [ "$1" = "simctl" ] && [ "$2" = "list" ]; then
   echo '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-17-5":[{"udid":"SIM-UDID-1","name":"iPhone 15","state":"Booted"}]}}'
   exit 0
 fi
+if [ "$1" = "devicectl" ] && [ "$2" = "list" ]; then
+  echo '{"result":{"devices":[{"identifier":"PHYS-UDID-1","hardwareProperties":{"udid":"PHYS-UDID-1","platform":"iOS","marketingName":"iPhone 16"},"deviceProperties":{"name":"My iPhone","osVersionNumber":"18.2"}}]}}'
+  exit 0
+fi
 exit 0
 `, { mode: 0o755 })
 
@@ -197,7 +204,15 @@ exit 0
 
     const timeoutRes = await runWithBudget(120, () => ios.longPress(999, 400, 800, 'SIM-UDID-1'))
     assert.equal(timeoutRes.success, false)
+    assert.equal(timeoutRes.failure_code, 'ACTION_TIMEOUT')
+    assert.equal(timeoutRes.retryable, false)
     assert.match(timeoutRes.error ?? '', /timed out|timeout/i)
+
+    const physicalRes = await ios.longPress(50, 50, 800, 'PHYS-UDID-1')
+    assert.equal(physicalRes.success, false)
+    assert.equal(physicalRes.failure_code, 'UNSUPPORTED_PLATFORM')
+    assert.equal(physicalRes.retryable, false)
+    assert.equal(physicalRes.capabilities.target_kind, 'physical')
 
     const simKitRes = await ios.longPress(888, 400, 800, 'SIM-UDID-1')
     assert.equal(simKitRes.success, false)
@@ -216,6 +231,39 @@ exit 0
   }
 }
 
+function testAndroidLongClickableParsingAndCondition() {
+  const parsed: UIElement[] = []
+  traverseNode({
+    '@_class': 'android.widget.FrameLayout',
+    '@_clickable': 'false',
+    '@_long-clickable': 'true',
+    '@_enabled': 'true',
+    '@_bounds': '[0,0][200,100]',
+    node: {
+      '@_class': 'android.widget.TextView',
+      '@_text': 'Item',
+      '@_clickable': 'false',
+      '@_enabled': 'true',
+      '@_bounds': '[10,10][190,90]'
+    }
+  }, parsed)
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[0].longClickable, true)
+  assert.ok(parsed[0].semantic?.supported_actions?.includes('long_press'))
+
+  const tapClickable = evaluateCondition(parsed as unknown as UiElement[], [{ el: parsed[1] as unknown as UiElement, idx: 1 }], 'clickable', undefined, true, 'tap')
+  assert.equal(tapClickable.met, false)
+
+  const lpClickable = evaluateCondition(parsed as unknown as UiElement[], [{ el: parsed[1] as unknown as UiElement, idx: 1 }], 'clickable', undefined, true, 'long_press')
+  assert.equal(lpClickable.met, true)
+  assert.equal(lpClickable.element?.idx, 0)
+
+  const lpExists = evaluateCondition(parsed as unknown as UiElement[], [{ el: parsed[1] as unknown as UiElement, idx: 1 }], 'exists', undefined, true, 'long_press')
+  assert.equal(lpExists.met, true)
+  assert.equal(lpExists.element?.idx, 0)
+}
+
+testAndroidLongClickableParsingAndCondition()
 await testExecuteLongPressAction()
 await testNativeSubprocessAdapters()
 console.log('PASS long-press unit tests (targeting, capability reporting, subprocess dispatch, timeout cleanup)')

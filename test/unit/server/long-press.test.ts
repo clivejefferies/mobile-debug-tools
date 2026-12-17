@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
 import { longPressControlsSchema, LONG_PRESS_DEFAULT_DURATION_MS } from '../../../src/contracts/target.js'
+import { toolDefinitions } from '../../../src/server/tool-definitions.js'
 import { handleToolCall } from '../../../src/server/handlers/tool-handlers.js'
 import { ToolsInteract } from '../../../src/interact/index.js'
 import * as Observe from '../../../src/observe/index.js'
@@ -22,6 +24,13 @@ function testSchemaValidation() {
   assert.equal(longPressControlsSchema.safeParse({ x: 10, y: 20, durationMs: 299 }).success, false)
   assert.equal(longPressControlsSchema.safeParse({ x: 10, y: 20, durationMs: 5001 }).success, false)
   assert.equal(longPressControlsSchema.safeParse({ x: 10, y: 20, durationMs: 500.5 }).success, false)
+
+  const ajv = new AjvJsonSchemaValidator()
+  const schema = toolDefinitions.find(t => t.name === 'long_press')!.inputSchema
+  const validate = ajv.getValidator(schema)
+  assert.equal(validate({ selector: { text: 'Ok' }, waitFor: { timeoutMs: 500 } }).valid, true)
+  assert.equal(validate({ x: 1, y: 1, waitFor: { timeoutMs: 500 } }).valid, false)
+  assert.equal(validate({ elementId: 'e1', waitFor: { timeoutMs: 500 } }).valid, false)
 }
 
 async function testServerIntegration() {
@@ -40,8 +49,22 @@ case "$*" in
   *"getprop ro.kernel.qemu"*) echo "1" ;;
 esac
 `, { mode: 0o755 })
+  const fakeXcrun = path.join(tmpDir, 'xcrun')
+  await fs.writeFile(fakeXcrun, `#!/bin/sh
+if [ "$1" = "simctl" ] && [ "$2" = "list" ]; then
+  echo '{"devices":{}}'
+  exit 0
+fi
+if [ "$1" = "devicectl" ] && [ "$2" = "list" ]; then
+  echo '{"result":{"devices":[{"identifier":"PHYS-UDID-1","hardwareProperties":{"udid":"PHYS-UDID-1","platform":"iOS","marketingName":"iPhone 16"},"deviceProperties":{"name":"My iPhone","osVersionNumber":"18.2"}}]}}'
+  exit 0
+fi
+exit 0
+`, { mode: 0o755 })
   const prevAdb = process.env.ADB_PATH
+  const prevXcrun = process.env.XCRUN_PATH
   process.env.ADB_PATH = fakeAdb
+  process.env.XCRUN_PATH = fakeXcrun
 
   try {
     let calledWith: unknown = null
@@ -114,8 +137,18 @@ esac
     } finally {
       sessionsMap.delete('pause-test')
     }
+
+    const physCompact = await handleToolCall('long_press', {
+      platform: 'ios', deviceId: 'PHYS-UDID-1', x: 10, y: 20, verificationMode: 'none', responseMode: 'compact'
+    })
+    const physPayload = JSON.parse(physCompact.content[0].text)
+    assert.equal(physPayload.success, false)
+    assert.equal(physPayload.failure_code, 'UNSUPPORTED_PLATFORM')
+    assert.equal(physPayload.retryable, false)
+    assert.equal(physPayload.dispatch_started, false)
   } finally {
     if (prevAdb === undefined) delete process.env.ADB_PATH; else process.env.ADB_PATH = prevAdb
+    if (prevXcrun === undefined) delete process.env.XCRUN_PATH; else process.env.XCRUN_PATH = prevXcrun
     ToolsInteract.longPressHandler = originalLongPressHandler
     Observe.ToolsObserve.getUITreeHandler = originalGetUITreeHandler
     await fs.rm(tmpDir, { recursive: true, force: true })

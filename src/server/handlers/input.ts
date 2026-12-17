@@ -2,6 +2,7 @@ import type { UiSelector as ExpectElementSelectorArg } from '../../contracts/sel
 import { measure } from '../../utils/timing.js'
 import { runWithBudget } from '../../utils/operation-budget.js'
 import { tapElementControlsSchema, longPressControlsSchema } from '../../contracts/target.js'
+import { findPhysicalIOSDevice, listIOSDevices } from '../../utils/ios/utils.js'
 import { notifyActionStart } from '../../interact/conditional-action.js'
 
 import { ToolsInteract } from '../../interact/index.js'
@@ -167,6 +168,30 @@ export async function executePressBack(args: ToolCallArgs) {
   })
   return wrapResponse(result)
 }
+async function checkPhysicalIOSLongPress(platform: PlatformArg | undefined, deviceId: string | undefined, durationMs: number, targetSelector: Record<string, unknown>) {
+  if (platform !== 'ios' || !deviceId || deviceId === 'booted') return null
+  const sims = await listIOSDevices()
+  if (sims.some(d => d.id === deviceId)) return null
+  const physical = await findPhysicalIOSDevice(deviceId)
+  if (!physical) return null
+  const reason = 'iOS long press is supported on simulators only; physical iOS devices are unsupported by idb.'
+  return wrapResponse({
+    ...buildActionExecutionResult({
+      actionType: 'long_press',
+      device: physical,
+      sourceModule: 'server',
+      selector: targetSelector,
+      success: false,
+      uiFingerprintBefore: null,
+      uiFingerprintAfter: null,
+      failure: { failureCode: 'UNSUPPORTED_PLATFORM', retryable: false }
+    }),
+    duration_ms: durationMs,
+    capabilities: { supported: false, platform: 'ios', target_kind: 'physical', reason },
+    error: reason
+  })
+}
+
 export async function executeLongPress(args: ToolCallArgs) {
   const controls = longPressControlsSchema.safeParse({
     elementId: args.elementId,
@@ -182,6 +207,9 @@ export async function executeLongPress(args: ToolCallArgs) {
   const platform = getStringArg(args, 'platform') as PlatformArg | undefined
   const deviceId = getStringArg(args, 'deviceId')
   const { verificationMode, actionTimeoutMs } = interactionControls(args)
+
+  const physicalRejection = await checkPhysicalIOSLongPress(platform, deviceId, durationMs, elementId ? { elementId, durationMs } : selector ? { selector, durationMs } : { x, y, durationMs })
+  if (physicalRejection) return physicalRejection
 
   let resolvedId = elementId
   let freshTree: import('../../interact/observation.js').UiTree | undefined
@@ -200,6 +228,7 @@ export async function executeLongPress(args: ToolCallArgs) {
         singleAttempt: !waitFor,
         rejectAmbiguous: !waitFor,
         resolveTapTarget: true,
+        actionMode: 'long_press',
         platform,
         deviceId
       })))))!

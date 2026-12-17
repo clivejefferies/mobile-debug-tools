@@ -110,9 +110,9 @@ Verification Guidance:
         verificationTimeoutMs: { type: 'number', minimum: 100, maximum: 60000 }
       },
       oneOf: [
-        { required: ['elementId'], not: { anyOf: [{ required: ['selector'] }, { required: ['x'] }, { required: ['y'] }] } },
+        { required: ['elementId'], not: { anyOf: [{ required: ['selector'] }, { required: ['x'] }, { required: ['y'] }, { required: ['waitFor'] }] } },
         { required: ['selector'], not: { anyOf: [{ required: ['elementId'] }, { required: ['x'] }, { required: ['y'] }] } },
-        { required: ['x', 'y'], not: { anyOf: [{ required: ['elementId'] }, { required: ['selector'] }] } }
+        { required: ['x', 'y'], not: { anyOf: [{ required: ['elementId'] }, { required: ['selector'] }, { required: ['waitFor'] }] } }
       ]
     }
   },

@@ -244,19 +244,19 @@ export function _isSemanticActionable(el: UiElement | null): boolean {
     return Array.isArray(el.semantic.supported_actions) && el.semantic.supported_actions.length > 0
   }
 
-export function _resolveActionableAncestor(elements: UiElement[], chosen: { el: UiElement, idx: number } | null): { el: UiElement, idx: number } | null {
+export function _resolveActionableAncestor(elements: UiElement[], chosen: { el: UiElement, idx: number } | null, mode: 'tap' | 'long_press' = 'tap'): { el: UiElement, idx: number } | null {
     if (!chosen) return null
-    if (hasActionableTrait(chosen.el)) return chosen
+    if (hasActionableTrait(chosen.el, mode)) return chosen
 
     let current = chosen
     let safety = 0
 
-    while (safety < 20 && !(hasActionableTrait(current.el)) && current.el.parentId !== undefined && current.el.parentId !== null) {
+    while (safety < 20 && !(hasActionableTrait(current.el, mode)) && current.el.parentId !== undefined && current.el.parentId !== null) {
       const parentIndex = _resolveParentIndex(elements, current.el.parentId)
 
       if (parentIndex !== null && elements[parentIndex]) {
         current = { el: elements[parentIndex], idx: parentIndex }
-        if (hasActionableTrait(current.el)) return current
+        if (hasActionableTrait(current.el, mode)) return current
       } else {
         break
       }
@@ -265,38 +265,39 @@ export function _resolveActionableAncestor(elements: UiElement[], chosen: { el: 
     }
 
     const childBounds = _normalizeBounds(chosen.el.bounds)
-    if (!childBounds) return null
-    const [cl, ct, cr, cb] = childBounds
+    return childBounds ? _findSmallestContainingActionable(elements, childBounds, mode) : null
+  }
 
+function _findSmallestContainingActionable(elements: UiElement[], childBounds: [number, number, number, number], mode: 'tap' | 'long_press'): { el: UiElement, idx: number } | null {
+    const [cl, ct, cr, cb] = childBounds
     let best: { el: UiElement, idx: number } | null = null
     let bestArea = Infinity
-
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i]
-      if (!el || !(hasActionableTrait(el))) continue
+      if (!el || !hasActionableTrait(el, mode)) continue
       const bounds = _normalizeBounds(el.bounds)
       if (!bounds) continue
       const [pl, pt, pr, pb] = bounds
       if (pl <= cl && pt <= ct && pr >= cr && pb >= cb) {
         const area = (pr - pl) * (pb - pt)
-        if (area < bestArea) {
-          bestArea = area
-          best = { el, idx: i }
-        }
+        if (area < bestArea) { bestArea = area; best = { el, idx: i } }
       }
     }
-
     return best
   }
 
-export function _isTapTargetActionable(el: UiElement | null | undefined): boolean {
+export function _isTapTargetActionable(el: UiElement | null | undefined, mode: 'tap' | 'long_press' = 'tap'): boolean {
   if (!el) return false
   if (el.clickable) return true
+  if (mode === 'long_press' && (el.longClickable || el.long_clickable)) return true
   if (el.semantic?.is_clickable) return true
   return Array.isArray(el.semantic?.supported_actions) &&
-    el.semantic.supported_actions.some((action) => _normalize(action) === 'tap')
+    el.semantic.supported_actions.some((action) => {
+      const norm = _normalize(action)
+      return norm === 'tap' || (mode === 'long_press' && (norm === 'long_press' || norm === 'longpress'))
+    })
 }
 
-function hasActionableTrait(el: UiElement): boolean {
-  return _isTapTargetActionable(el) || !!el.semantic?.adjustable
+function hasActionableTrait(el: UiElement, mode: 'tap' | 'long_press' = 'tap'): boolean {
+  return _isTapTargetActionable(el, mode) || !!el.semantic?.adjustable
 }

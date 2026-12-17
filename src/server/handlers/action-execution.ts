@@ -46,7 +46,7 @@ function createAction(type: string, args: ToolCallArgs, timing: Record<string, n
   const condition = expected ? createConditionalAction(args.platform as PlatformArg, args.deviceId as string, expected) : undefined
   const defaultLongPressBudget = Math.max(5000, (typeof args.durationMs === 'number' && Number.isFinite(args.durationMs) ? args.durationMs : 800) + 3000)
   const budgetMs = controls.actionTimeoutMs ?? (type === 'long_press' ? defaultLongPressBudget : ({ start_app: 10000, restart_app: 15000, scroll_to_element: 10000 }[type] ?? 5000))
-  const unbounded = args._journey !== true && controls.verificationMode === 'full' && controls.responseMode === 'debug' && controls.actionTimeoutMs === undefined
+  const unbounded = type !== 'long_press' && args._journey !== true && controls.verificationMode === 'full' && controls.responseMode === 'debug' && controls.actionTimeoutMs === undefined
   return {
     type, args, timing, started, controls, condition, budgetMs, unbounded,
     result: {} as ToolPayload, dispatchStarted: false, blocked: false,

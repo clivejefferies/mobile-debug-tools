@@ -4,7 +4,7 @@ import { remainingBudget, markDispatchStarted } from '../utils/operation-budget.
 import { spawn } from "child_process"
 import { TapResponse, SwipeResponse } from "../types.js"
 import type { LongPressResponse, LongPressCapabilities } from "./model.js"
-import { getIOSDeviceMetadata, getIdbCmd, isIDBInstalled } from "../utils/ios/utils.js"
+import { findPhysicalIOSDevice, getIOSDeviceMetadata, getIdbCmd, isIDBInstalled, listIOSDevices } from "../utils/ios/utils.js"
 import { iOSObserve } from "../observe/index.js"
 import { scrollToElementShared } from "../utils/ui/index.js"
 
@@ -98,9 +98,17 @@ export class iOSInteract {
     }
   }
 
+  private async resolveLongPressDevice(deviceId: string): Promise<import('../types.js').DeviceInfo> {
+    const device = await getIOSDeviceMetadata(deviceId);
+    if (!deviceId || deviceId === 'booted') return device;
+    const sims = await listIOSDevices();
+    if (sims.some(d => d.id === deviceId)) return device;
+    return (await findPhysicalIOSDevice(deviceId)) ?? device;
+  }
+
   /** Dispatch a bounded long-press gesture on iOS simulators via `idb ui tap --duration`. */
   async longPress(x: number, y: number, durationMs: number, deviceId: string = "booted"): Promise<LongPressResponse> {
-    const device = await getIOSDeviceMetadata(deviceId);
+    const device = await this.resolveLongPressDevice(deviceId);
     if (!device.simulator) {
       const reason = 'iOS long press is supported on simulators only; physical iOS devices are unsupported by idb.';
       return {
@@ -133,6 +141,7 @@ export class iOSInteract {
     }
 
     const capabilities: LongPressCapabilities = { supported: true, platform: 'ios', target_kind: 'simulator' };
+    let timedOut = false;
     try {
       const targetUdid = (device.id && device.id !== 'booted') ? device.id : undefined;
       const durationSec = (durationMs / 1000).toFixed(3).replace(/\.?0+$/, '');
@@ -148,7 +157,10 @@ export class iOSInteract {
         proc.stderr.on('data', d => stderr += d.toString());
         proc.on('close', (code, signal) => {
           if (code === 0) resolve();
-          else if (signal) reject(new Error(`idb ui tap --duration timed out (${signal})`));
+          else if (signal) {
+            timedOut = true;
+            reject(new Error(`idb ui tap --duration timed out (${signal})`));
+          }
           else reject(new Error(`idb ui tap --duration failed: ${stderr}`));
         });
         proc.on('error', err => reject(err));
@@ -157,6 +169,9 @@ export class iOSInteract {
       return { device, success: true, x, y, duration_ms: durationMs, capabilities };
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
+      if (timedOut || /timeout|timed out/i.test(error)) {
+        return { device, success: false, x, y, duration_ms: durationMs, capabilities, failure_code: 'ACTION_TIMEOUT', retryable: false, error };
+      }
       if (/SimulatorKit is required for HID interactions/i.test(error)) {
         const reason = 'iOS simulator HID input is unavailable because idb could not load SimulatorKit.framework.';
         return {

@@ -165,7 +165,7 @@ export function normalizeResolvedTarget(value: Partial<ActionTargetResolved> | n
 }
 
 export function inferGenericFailure(message: string | undefined): { failureCode: ActionFailureCode; retryable: boolean } {
-  if (message && /timeout/i.test(message)) return { failureCode: 'TIMEOUT', retryable: true }
+  if (message && /timeout|timed out/i.test(message)) return { failureCode: 'TIMEOUT', retryable: true }
   if (message && /semantic mismatch/i.test(message)) return { failureCode: 'SEMANTIC_MISMATCH', retryable: false }
   return { failureCode: 'UNKNOWN', retryable: false }
 }
