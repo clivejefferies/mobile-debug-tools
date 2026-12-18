@@ -1,6 +1,7 @@
 
 
 import { ToolsObserve } from '../../observe/index.js'
+import { validateDiagnosticLogsOptions } from '../../contracts/diagnostic-logs.js'
 import { benchmarkStage } from '../../utils/benchmark-metrics.js'
 import { withObservationContext } from '../../observe/performance-metrics.js'
 import {
@@ -24,8 +25,40 @@ export async function handleGetLogs(args: ToolCallArgs) {
   const since_seconds = getNumberArg(args, 'since_seconds')
   const limit = getNumberArg(args, 'limit')
   const lines = getNumberArg(args, 'lines')
-  const res = await ToolsObserve.getLogsHandler({ platform, appId, deviceId, pid, tag, level, contains, since_seconds, limit, lines })
+  const diagnosticOptions = validateDiagnosticLogsOptions({
+    diagnosticMode: args.diagnosticMode,
+    includeCategories: args.includeCategories,
+    maxDiagnosticEntries: args.maxDiagnosticEntries
+  })
+  const res = await ToolsObserve.getLogsHandler({
+    platform, appId, deviceId, pid, tag, level, contains, since_seconds, limit, lines,
+    diagnosticMode: diagnosticOptions.diagnosticMode,
+    includeCategories: args.includeCategories,
+    maxDiagnosticEntries: args.maxDiagnosticEntries
+  })
   const filtered = !!(pid || tag || level || contains || since_seconds || appId)
+  if (diagnosticOptions.diagnosticMode) {
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify({
+            device: res.device,
+            result: {
+              count: res.logCount,
+              filtered,
+              diagnosticMode: true,
+              crashLines: (res.crashLines || []),
+              source: res.source,
+              meta: res.meta || {},
+              ...(res.diagnostic ? { diagnostic: res.diagnostic } : {}),
+              ...(res.error ? { error: res.error } : {})
+            }
+          }, null, 2)
+        }
+      ]
+    }
+  }
   return {
     content: [
       { type: 'text' as const, text: JSON.stringify({ device: res.device, result: { count: res.logCount, filtered, crashLines: (res.crashLines || []), source: res.source, meta: res.meta || {} } }, null, 2) },
