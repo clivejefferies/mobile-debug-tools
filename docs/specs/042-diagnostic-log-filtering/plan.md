@@ -45,7 +45,7 @@
 - `npx tsx test/unit/observe/diagnostic-logs.test.ts`: PASS (`diagnostic-logs unit tests passed`)
 - `npx tsx test/unit/server/tool_definitions_parity.test.ts`: PASS (`PASS public tool-definition compatibility baseline`)
 - `npm run verify`: PASS (exit 0; ESLint, `check:quality`, `check:architecture`, `tsc`, `test:unit`, and `check:agent-plugin` all passed)
-- `npm run test:device`: Not run (replaced here by focused live `get_logs` checks against booted Android emulator and iOS simulator below).
+- `npm run test:device`: Not run (the automated device smoke suite was not executed; supplementary live `get_logs` checks ran against the booted Android emulator and iOS simulator below).
 - **Live Android emulator check (`emulator-5554`, Android 17, `sdk_gphone16k_arm64`, `dist/server-core.js`)**: **PASS**
   - `get_logs` (`limit: 30`, raw): returned 2 content blocks, 30 entries, `diagnosticMode: false`.
   - `get_logs` (`limit: 30`, `diagnosticMode: true`): returned 1 content block, 30 inspected entries (`app_error: 1`, `unknown: 29`), `unsupported_signals: ["missing_pid_attribution"]`, `evidence_association: "none"`, `event_time_comparable: false`.

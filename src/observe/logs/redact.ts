@@ -2,8 +2,8 @@ const MAX_EXCERPT_LENGTH = 512
 
 const SECRET_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\b(Bearer)\s+[A-Za-z0-9._\-+/=]{8,}/gi, '$1 [REDACTED]'],
-  [/\b(Authorization\s*:\s*)(?:Basic|Token|Bearer)?\s*[^\s,;]{6,}/gi, '$1[REDACTED]'],
-  [/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret)\s*([=:])\s*([^\s,;'"`]{4,}|"[^"]{4,}"|'[^']{4,}')/gi, '$1$2[REDACTED]'],
+  [/\b(Authorization\s*:\s*)(?:Basic|Token|Bearer)?\s*[^\s,;]{4,}/gi, '$1[REDACTED]'],
+  [/("?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret|token)"?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;'"`]+)/gi, '$1[REDACTED]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]']
 ]
 

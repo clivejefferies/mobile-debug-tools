@@ -48,7 +48,6 @@ export async function handleGetLogs(args: ToolCallArgs) {
               count: res.logCount,
               filtered,
               diagnosticMode: true,
-              crashLines: (res.crashLines || []),
               source: res.source,
               meta: res.meta || {},
               ...(res.diagnostic ? { diagnostic: res.diagnostic } : {}),

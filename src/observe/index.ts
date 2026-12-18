@@ -18,9 +18,9 @@ interface TreeInput { platform?: 'android' | 'ios'; deviceId?: string; responseM
 interface CompactTree extends Partial<GetUITreeResponse> { delta_available: boolean; state_delta?: StateDelta; reason?: string }
 
 function resolveLogPidScope(pid: number | undefined, meta?: Record<string, unknown>): number | null {
-  if (typeof pid === 'number') return pid
   if (typeof meta?.detectedPid === 'number') return meta.detectedPid
   if (typeof meta?.pidArg === 'string' && /^\d+$/.test(meta.pidArg)) return Number(meta.pidArg)
+  if (typeof pid === 'number') return pid
   return null
 }
 

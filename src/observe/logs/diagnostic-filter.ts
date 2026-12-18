@@ -65,20 +65,29 @@ function isErrorOrWarn(level: string): boolean {
   return upper === 'ERROR' || upper === 'WARN'
 }
 
+function isCrashMessage(msg: string, tag: string, errOrWarn: boolean): boolean {
+  if (/\b(?:FATAL EXCEPTION|Terminating app due to uncaught exception)\b|\*\*\* Terminating app/i.test(msg)) return true
+  if (tag === 'AndroidRuntime' && /FATAL EXCEPTION|Process: .* PID:/i.test(msg)) return true
+  if (/^Fatal signal \d+/i.test(msg)) return true
+  return errOrWarn && /\b(?:Fatal signal|SIGSEGV|SIGABRT|EXC_BAD_ACCESS|EXC_CRASH)\b/i.test(msg)
+}
+
+function isTimeoutMessage(msg: string, errOrWarn: boolean): boolean {
+  if (/\b(?:ANR in|Application Not Responding|Input dispatching timed out)\b/i.test(msg)) return true
+  return errOrWarn && /\b(?:SocketTimeoutException|TimeoutException|timed out|timeout after|watchdog)\b/i.test(msg)
+}
+
 function classifyEntry(entry: StructuredLogEntry): Classification {
   const level = (entry.level || '').toUpperCase()
   const tag = entry.tag || ''
   const msg = normalizeText(entry.message || '')
   const errOrWarn = isErrorOrWarn(level)
 
-  if (/\b(?:FATAL EXCEPTION|Fatal signal|SIGSEGV|SIGABRT|EXC_BAD_ACCESS|EXC_CRASH)\b/i.test(msg) ||
-    /\*\*\* Terminating app|Terminating app due to uncaught exception/i.test(msg) ||
-    (tag === 'AndroidRuntime' && /FATAL EXCEPTION|Process: .* PID:/i.test(msg))) {
+  if (isCrashMessage(msg, tag, errOrWarn)) {
     return { category: 'crash', ruleId: 'crash.fatal_signal_or_exception', reason: 'Fatal crash or uncaught exception marker detected' }
   }
 
-  if (/\b(?:ANR in|Application Not Responding|Input dispatching timed out|SocketTimeoutException|TimeoutException)\b/i.test(msg) ||
-    (errOrWarn && /\b(?:timed out|timeout after|watchdog)\b/i.test(msg))) {
+  if (isTimeoutMessage(msg, errOrWarn)) {
     return { category: 'timeout', ruleId: 'timeout.anr_or_operation', reason: 'ANR, watchdog, or error-level timeout indicator detected' }
   }
 
@@ -99,6 +108,15 @@ function classifyEntry(entry: StructuredLogEntry): Classification {
   return { category: 'unknown', ruleId: 'unknown.unclassified', reason: 'No deterministic failure or noise rule matched' }
 }
 
+function matchesSystemTag(tagLower: string): boolean {
+  return SYSTEM_TAGS.some(sys =>
+    tagLower === sys ||
+    tagLower.startsWith(`${sys}.`) ||
+    tagLower.startsWith(`${sys}/`) ||
+    tagLower.endsWith(`.${sys}`)
+  )
+}
+
 function resolveAttribution(
   entry: StructuredLogEntry,
   appId?: string,
@@ -106,15 +124,14 @@ function resolveAttribution(
 ): DiagnosticAttribution {
   if (typeof pidScope === 'number' && entry.pid === pidScope) return 'app'
   const tagLower = (entry.tag || '').toLowerCase()
-  const msgLower = (entry.message || '').toLowerCase()
-  if (appId) {
+  if (appId && tagLower) {
     const appLower = appId.toLowerCase()
     const simpleName = appLower.split('.').pop() || appLower
-    if (tagLower.includes(appLower) || tagLower === simpleName || msgLower.includes(appLower)) {
+    if (tagLower === appLower || tagLower === simpleName || tagLower.startsWith(`${appLower}.`)) {
       return 'app'
     }
   }
-  if (SYSTEM_TAGS.some(sys => tagLower.includes(sys))) return 'system'
+  if (tagLower && matchesSystemTag(tagLower)) return 'system'
   return 'unknown'
 }
 
@@ -127,6 +144,13 @@ function finalizeCategory(
       category: 'system_error',
       ruleId: 'error.system_component',
       reason: 'Error/warning attributed to system tag or subsystem'
+    }
+  }
+  if (base.category === 'app_error' && attribution === 'unknown') {
+    return {
+      category: 'unknown',
+      ruleId: 'unknown.unattributed_error',
+      reason: 'Error/warning without established app or system attribution'
     }
   }
   return base
