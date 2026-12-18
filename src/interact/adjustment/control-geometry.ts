@@ -6,8 +6,8 @@ export function _buildControlPoint(bounds: [number, number, number, number], rat
     const [left, top, right, bottom] = bounds
     const width = Math.max(1, right - left)
     const height = Math.max(1, bottom - top)
-    const insetX = Math.max(8, Math.floor(width * 0.08))
-    const insetY = Math.max(8, Math.floor(height * 0.08))
+    const insetX = Math.max(8, Math.min(24, Math.floor(width * 0.08)))
+    const insetY = Math.max(8, Math.min(24, Math.floor(height * 0.08)))
     if (axis === 'vertical') {
       const usableHeight = Math.max(1, height - (insetY * 2))
       return {
@@ -22,14 +22,16 @@ export function _buildControlPoint(bounds: [number, number, number, number], rat
     }
   }
 
-export function _buildConservativeControlPoint(
+export function _conservativeControlRatio(
     bounds: [number, number, number, number],
     targetValue: number,
     currentValue: number | null,
     min: number,
     max: number,
     axis: 'horizontal' | 'vertical'
-  ) {
+  ): number {
+    if (targetValue <= min) return 0
+    if (targetValue >= max) return 1
     const range = Math.max(1, max - min)
     const targetRatio = (targetValue - min) / range
     const stepRatio = 1 / range
@@ -51,11 +53,56 @@ export function _buildConservativeControlPoint(
       : isNearHighEdge
         ? Math.max(stepRatio * 0.4, endpointMargin * 0.75)
         : 0
-    const safeRatio = Math.min(
+    return Math.min(
       1 - (endpointMargin * 0.25),
       Math.max(endpointMargin, targetRatio + centerBias + directionBias + edgeBias)
     )
-    return _buildControlPoint(bounds, safeRatio, axis)
+  }
+
+export function _buildConservativeControlPoint(
+    bounds: [number, number, number, number],
+    targetValue: number,
+    currentValue: number | null,
+    min: number,
+    max: number,
+    axis: 'horizontal' | 'vertical'
+  ) {
+    return _buildControlPoint(bounds, _conservativeControlRatio(bounds, targetValue, currentValue, min, max, axis), axis)
+  }
+
+export function _nextControlRatio(
+    samples: Array<{ ratio: number; value: number }>,
+    bounds: [number, number, number, number],
+    targetValue: number,
+    currentValue: number | null,
+    min: number,
+    max: number,
+    axis: 'horizontal' | 'vertical'
+  ): number {
+    if (samples.length === 0) return _conservativeControlRatio(bounds, targetValue, currentValue, min, max, axis)
+    const last = samples[samples.length - 1]!
+    const observed = currentValue ?? last.value
+    const range = Math.max(1, max - min)
+    let nextRatio: number | null = null
+    for (let i = samples.length - 2; i >= 0; i--) {
+      const prev = samples[i]!
+      if (prev.value !== last.value && prev.ratio !== last.ratio) {
+        const slope = (last.ratio - prev.ratio) / (last.value - prev.value)
+        if (Number.isFinite(slope) && slope > 0) {
+          nextRatio = last.ratio + ((targetValue - observed) * slope)
+          break
+        }
+      }
+    }
+    if (nextRatio === null) {
+      nextRatio = last.ratio + ((targetValue - observed) / range)
+    }
+    let clamped = Math.max(0, Math.min(1, nextRatio))
+    if (Math.abs(clamped - last.ratio) < 0.002) {
+      const minStep = Math.max(0.015, 1 / range)
+      clamped = Math.max(0, Math.min(1, last.ratio + (Math.sign(targetValue - observed) * minStep)))
+    }
+    return clamped
   }
 
 export function _buildAdjustmentProbePoints(

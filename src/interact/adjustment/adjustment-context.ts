@@ -38,6 +38,7 @@ export interface AdjustmentState {
   fallback: FindElementResponse['element'] | null; trace: TraceStep[]; sequence: number
   observed: ActualState; mode: Mode; target: ActionTargetResolved | null; device?: DeviceInfo
   attempts: number; cached: Match | null; coordinatePending: boolean
+  samples: Array<{ ratio: number; value: number }>
 }
 export type Iteration = ReturnType<typeof planAdjustment> & {
   element: UiElement; index: number; actionDevice?: DeviceInfo; observed: ActualState; verification: Verification
@@ -53,7 +54,7 @@ export async function createAdjustment(input: AdjustmentInput, deps: AdjustmentD
   return { clock: deps.clock ?? systemClock, input: { ...input, property: input.property === undefined ? 'value' : input.property }, platform, deviceId: input.deviceId, stored,
     selector: input.selector ?? (input.element_id ? { elementId: input.element_id } : null), tolerance, limit, before,
     fallback: null, trace: [], sequence: 0, observed: null, mode: 'gesture', target: null,
-    attempts: 0, cached: null, coordinatePending: false }
+    attempts: 0, cached: null, coordinatePending: false, samples: [] }
 }
 export function recordAdjustment(s: AdjustmentState, stage: TraceStep['stage'], result: TraceStep['result'], metadata?: Record<string, unknown>) {
   s.trace.push(createTraceStep({ stage, timestamp: s.clock.now(), result, attemptIndex: s.sequence++, metadata }))

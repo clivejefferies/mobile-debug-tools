@@ -1081,6 +1081,187 @@ async function run() {
     assert.ok(swipeCalls[swipeCalls.length - 1].y1 < 2369, 'inferred slider drag should start above the clickable view below the min/max labels')
     assert.ok(swipeCalls[swipeCalls.length - 1].y2 < 2369, 'inferred slider drag should end above the clickable view below the min/max labels')
 
+    // Spec 041: wide-control endpoints, closed-loop correction, vertical convergence, changed range, and stale/disabled re-resolution
+    let wideValue = 50
+    const mapWideSeekBar = (x: number) => Math.max(0, Math.min(100, Math.round(((x - 48) / (1232 - 48)) * 100)))
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'android', id: 'mock-device', osVersion: '14', model: 'Pixel', simulator: true },
+      screen: '',
+      resolution: { width: 1280, height: 2400 },
+      elements: [{
+        text: null,
+        type: 'android.widget.SeekBar',
+        contentDescription: 'Wide level',
+        resourceId: 'wide_level',
+        clickable: true,
+        enabled: true,
+        visible: true,
+        bounds: [0, 700, 1280, 766],
+        index: 0,
+        state: { value: wideValue, raw_value: wideValue, value_range: { min: 0, max: 100 } }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => {
+      tapCalls.push({ platform, x, y, deviceId })
+      wideValue = mapWideSeekBar(x)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, coordinates: { x, y } }
+    }
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      swipeCalls.push({ platform, x1, y1, x2, y2, duration, deviceId })
+      wideValue = mapWideSeekBar(x2)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'passed',
+      success: true,
+      element: {
+        text: null,
+        type: 'android.widget.SeekBar',
+        contentDescription: 'Wide level',
+        resourceId: 'wide_level',
+        bounds: [0, 700, 1280, 766],
+        index: 0,
+        state: { value: wideValue, raw_value: wideValue, value_range: { min: 0, max: 100 } }
+      },
+      observed_state: { property: 'value', value: wideValue, raw_value: wideValue },
+      reason: 'wide slider readback'
+    })
+
+    for (const edgeTarget of [0, 100]) {
+      const edgeRes = await ToolsInteract.adjustControlHandler({
+        selector: { accessibility_id: 'Wide level' },
+        property: 'value',
+        targetValue: edgeTarget,
+        tolerance: 1,
+        maxAttempts: 3,
+        platform: 'android'
+      })
+      assert.strictEqual(edgeRes.success, true, `wide endpoint ${edgeTarget} should converge`)
+      assert.strictEqual(edgeRes.actual_state?.value, edgeTarget)
+    }
+
+    wideValue = 25
+    const closedLoopTapStart = tapCalls.length
+    const closedLoopSwipeStart = swipeCalls.length
+    const closedLoopRes = await ToolsInteract.adjustControlHandler({
+      selector: { accessibility_id: 'Wide level' },
+      property: 'value',
+      targetValue: 95,
+      tolerance: 1,
+      maxAttempts: 5,
+      platform: 'android'
+    })
+    assert.strictEqual(closedLoopRes.success, true)
+    assert.ok(Math.abs((closedLoopRes.actual_state?.value ?? 0) - 95) <= 1)
+    if (swipeCalls.length > closedLoopSwipeStart) {
+      assert.notStrictEqual(swipeCalls[closedLoopSwipeStart].x2, tapCalls[closedLoopTapStart].x, 'closed-loop retry should adjust target x instead of repeating identical pixel')
+    }
+
+    // Vertical slider closed-loop convergence
+    let vertValue = 20
+    const mapVert = (y: number) => Math.max(0, Math.min(100, Math.round(((780 - y) / (780 - 220)) * 100)))
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'android', id: 'mock-device', osVersion: '14', model: 'Pixel', simulator: true },
+      screen: '',
+      resolution: { width: 1080, height: 2400 },
+      elements: [{
+        text: 'Vertical level',
+        type: 'android.widget.SeekBar',
+        clickable: true,
+        enabled: true,
+        visible: true,
+        bounds: [100, 200, 160, 800],
+        index: 0,
+        state: { value: vertValue, raw_value: vertValue, value_range: { min: 0, max: 100 } }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => {
+      tapCalls.push({ platform, x, y, deviceId })
+      vertValue = mapVert(y)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, coordinates: { x, y } }
+    }
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      swipeCalls.push({ platform, x1, y1, x2, y2, duration, deviceId })
+      vertValue = mapVert(y2)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'passed',
+      success: true,
+      element: { text: 'Vertical level', type: 'android.widget.SeekBar', bounds: [100, 200, 160, 800], index: 0, state: { value: vertValue, raw_value: vertValue, value_range: { min: 0, max: 100 } } },
+      observed_state: { property: 'value', value: vertValue, raw_value: vertValue },
+      reason: 'vertical slider readback'
+    })
+    const vertRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'Vertical level' },
+      property: 'value',
+      targetValue: 80,
+      tolerance: 1,
+      maxAttempts: 5,
+      platform: 'android'
+    })
+    assert.strictEqual(vertRes.success, true)
+    assert.ok(Math.abs((vertRes.actual_state?.value ?? 0) - 80) <= 1)
+
+    // Mid-adjustment changed range and disabled-state re-resolution after gesture retry
+    let dynamicRangeMax = 100
+    let dynamicEnabled = true
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'android', id: 'mock-device', osVersion: '14', model: 'Pixel', simulator: true },
+      screen: '',
+      resolution: { width: 1080, height: 2400 },
+      elements: [{
+        text: 'Dynamic level',
+        type: 'android.widget.SeekBar',
+        clickable: true,
+        enabled: dynamicEnabled,
+        visible: true,
+        bounds: [0, 700, 1000, 760],
+        index: 0,
+        state: { value: 20, raw_value: 20, value_range: { min: 0, max: dynamicRangeMax } }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => ({
+      device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, coordinates: { x, y }
+    })
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      dynamicRangeMax = 50
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'failed',
+      success: false,
+      element: { text: 'Dynamic level', type: 'android.widget.SeekBar', bounds: [0, 700, 1000, 760], index: 0, state: { value: 30, raw_value: 30, value_range: { min: 0, max: dynamicRangeMax } } },
+      observed_state: { property: 'value', value: 30, raw_value: 30 },
+      reason: 'still below target'
+    })
+    const narrowedRangeRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'Dynamic level' },
+      property: 'value',
+      targetValue: 80,
+      tolerance: 1,
+      maxAttempts: 4,
+      platform: 'android'
+    })
+    assert.strictEqual(narrowedRangeRes.success, false)
+    assert.strictEqual(narrowedRangeRes.failure_code, 'CONTROL_CONVERGENCE_FAILED')
+
+    dynamicRangeMax = 100
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      dynamicEnabled = false
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    const disabledAfterSwipeRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'Dynamic level' },
+      property: 'value',
+      targetValue: 80,
+      tolerance: 1,
+      maxAttempts: 4,
+      platform: 'android'
+    })
+    assert.strictEqual(disabledAfterSwipeRes.success, false)
+    assert.strictEqual(disabledAfterSwipeRes.failure_code, 'ELEMENT_NOT_INTERACTABLE')
+
     console.log('adjust_control unit tests passed')
   } finally {
     ;(Observe as any).ToolsObserve.getUITreeHandler = originalGetUITreeHandler

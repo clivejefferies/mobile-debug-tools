@@ -142,6 +142,20 @@ export function isIOSAdjustable(node: IDBElement, type: string, traits: string[]
   return /slider|adjustable|stepper/i.test(type) || traits.some((trait) => /adjustable|slider/i.test(trait))
 }
 
+function applyIOSAdjustableState(state: UIElementState, type: string, value: string | null) {
+  const rawValue = parseIOSNumber(value)
+  if (rawValue !== null) {
+    state.raw_value = rawValue
+    state.value = rawValue >= 0 && rawValue <= 1 ? Math.round(rawValue * 100) : rawValue
+    if ((rawValue >= 0 && rawValue <= 1) || /%/.test(String(value ?? '')) || (/slider/i.test(type) && rawValue >= 0 && rawValue <= 100)) {
+      state.value_range = { min: 0, max: 100 }
+    }
+  } else if (value) {
+    state.raw_value = value
+    state.value = value
+  }
+}
+
 export function extractIOSState(node: IDBElement, type: string, label: string | null, value: string | null, traits: string[]): UIElementState | null {
   const state: UIElementState = {}
   const normalizedTraits = traits.map((trait) => String(trait).toLowerCase())
@@ -167,14 +181,7 @@ export function extractIOSState(node: IDBElement, type: string, label: string | 
   }
 
   if (isIOSAdjustable(node, type, traits)) {
-    const rawValue = parseIOSNumber(value)
-    if (rawValue !== null) {
-      state.raw_value = rawValue
-      state.value = rawValue >= 0 && rawValue <= 1 ? Math.round(rawValue * 100) : rawValue
-    } else if (value) {
-      state.raw_value = value
-      state.value = value
-    }
+    applyIOSAdjustableState(state, type, value)
   } else if (value) {
     const numericValue = parseIOSNumber(value)
     if (numericValue !== null) {

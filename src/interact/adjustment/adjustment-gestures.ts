@@ -1,17 +1,23 @@
-import { _controlAxis, _buildConservativeControlPoint, _buildControlPoint, _buildAdjustmentProbePoints } from './control-geometry.js'
+import { _controlAxis, _nextControlRatio, _buildControlPoint, _buildAdjustmentProbePoints } from './control-geometry.js'
 import { recordAdjustment, succeedAdjustment, failAdjustment, type AdjustmentState, type AdjustmentDependencies, type Iteration, type StrategyOutcome } from './adjustment-context.js'
 import { verifyControl } from './adjustment-semantic.js'
 
-function points(p: Iteration) {
+function points(s: AdjustmentState, p: Iteration) {
   const bounds = p.bounds!, range = p.valueRange!, value = p.currentValue!
   const axis = _controlAxis(p.element, bounds)
-  return { axis, target: _buildConservativeControlPoint(bounds, p.normalizedTargetValue, value, range.min, range.max, axis),
+  const targetRatio = _nextControlRatio(s.samples, bounds, p.normalizedTargetValue, value, range.min, range.max, axis)
+  return { axis, targetRatio, target: _buildControlPoint(bounds, targetRatio, axis),
     current: _buildControlPoint(bounds, (value - range.min) / (range.max - range.min), axis) }
+}
+function recordSample(s: AdjustmentState, ratio: number, observed: Iteration['observed']) {
+  if (typeof observed?.value === 'number' && Number.isFinite(observed.value)) s.samples.push({ ratio, value: observed.value })
 }
 export async function coordinateAdjustment(s: AdjustmentState, p: Iteration, deps: AdjustmentDependencies): Promise<StrategyOutcome> {
   if (s.coordinatePending) return 'next'
-  const geometry = points(p)
-  const probes = p.inferredSliderState ? [geometry.target] : _buildAdjustmentProbePoints(p.bounds!, p.normalizedTargetValue, p.currentValue!, p.valueRange!.min, p.valueRange!.max, geometry.axis)
+  const geometry = points(s, p)
+  const probes = p.inferredSliderState || s.samples.length > 0
+    ? [geometry.target]
+    : _buildAdjustmentProbePoints(p.bounds!, p.normalizedTargetValue, p.currentValue!, p.valueRange!.min, p.valueRange!.max, geometry.axis)
   for (let i = 0; i < probes.length && s.attempts < s.limit; i++) {
     const point = probes[i]
     s.mode = 'coordinate'
@@ -22,6 +28,7 @@ export async function coordinateAdjustment(s: AdjustmentState, p: Iteration, dep
       recordAdjustment(s, 'execute', 'retry', { attempt: s.attempts, mode: 'coordinate', point, success: false }); continue
     }
     await verifyControl(s, p, deps, 'control did not converge yet')
+    if (i === 0) recordSample(s, geometry.targetRatio, p.observed)
     if (p.verification.withinTolerance) return succeedAdjustment(s, p, deps, p.verification.verification?.reason ?? 'control converged to target value')
     s.coordinatePending = true; s.cached = null
     if (s.attempts < s.limit) return 'retry'
@@ -30,7 +37,7 @@ export async function coordinateAdjustment(s: AdjustmentState, p: Iteration, dep
 }
 export async function gestureAdjustment(s: AdjustmentState, p: Iteration, deps: AdjustmentDependencies): Promise<StrategyOutcome> {
   if (s.attempts >= s.limit) return 'next'
-  const geometry = points(p)
+  const geometry = points(s, p)
   s.coordinatePending = false; s.mode = 'gesture'
   recordAdjustment(s, 'execute', 'retry', { attempt: s.attempts + 1, mode: 'gesture', start: geometry.current, end: geometry.target })
   const action = await deps.swipe({ platform: s.platform, x1: geometry.current.x, y1: geometry.current.y,
@@ -43,6 +50,8 @@ export async function gestureAdjustment(s: AdjustmentState, p: Iteration, deps: 
   }
   p.actionDevice = action.device ?? p.actionDevice
   await verifyControl(s, p, deps, 'gesture adjustment did not converge yet')
+  recordSample(s, geometry.targetRatio, p.observed)
   if (p.verification.withinTolerance) return succeedAdjustment(s, p, deps, p.verification.verification?.reason ?? 'control converged to target value')
+  s.cached = null
   return 'next'
 }
