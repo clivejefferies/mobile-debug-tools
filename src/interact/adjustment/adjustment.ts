@@ -5,13 +5,6 @@ import { initializeControl, prepareIteration } from './adjustment-resolution.js'
 import { directAdjustment, incrementalAdjustment } from './adjustment-semantic.js'
 import { coordinateAdjustment, gestureAdjustment } from './adjustment-gestures.js'
 
-function cacheObservation(s: AdjustmentState, p: Iteration) {
-  s.cached = p.inferredSliderState ? null : {
-    el: { ...p.element, state: { ...(p.element.state ?? null), ...(p.observed ? {
-      [p.observed.property]: p.observed.value, raw_value: p.observed.raw_value ?? p.observed.value
-    } : {}) } }, idx: p.index
-  }
-}
 async function attempt(s: AdjustmentState, p: Iteration, deps: AdjustmentDependencies) {
   for (const strategy of [directAdjustment, incrementalAdjustment]) {
     const outcome = await strategy(s, p, deps)
@@ -30,7 +23,7 @@ async function attempt(s: AdjustmentState, p: Iteration, deps: AdjustmentDepende
       target_value: p.normalizedTargetValue, actual_state: p.observed, reason })
     return succeedAdjustment(s, p, deps, reason)
   }
-  cacheObservation(s, p)
+  s.cached = null
   return 'next'
 }
 export async function adjustControl(input: AdjustmentInput, deps: AdjustmentDependencies): Promise<AdjustControlResponse> {

@@ -83,7 +83,7 @@ export function probeIdb(cmd = getIdbCmd()): { ok: boolean; raw: string | null; 
     const result = spawnSync(cmd, ['list-targets', '--json'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 5000
+      timeout: 12000
     })
     if (result.status !== 0) {
       return {
