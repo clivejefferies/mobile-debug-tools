@@ -11,8 +11,46 @@ export { AndroidObserve } from './android.js'
 export { iOSObserve } from './ios.js'
 
 import { collectDebugSnapshot } from './snapshot-collection.js'
+import { validateDiagnosticLogsOptions } from '../contracts/diagnostic-logs.js'
+import { buildDiagnosticLogResult } from './logs/diagnostic-filter.js'
+import { currentEvidenceActionId, currentEvidenceCorrelationId, evidenceSessionId } from './evidence.js'
 interface TreeInput { platform?: 'android' | 'ios'; deviceId?: string; responseMode?: 'compact' | 'debug'; sinceSnapshotRevision?: number }
 interface CompactTree extends Partial<GetUITreeResponse> { delta_available: boolean; state_delta?: StateDelta; reason?: string }
+
+function resolveLogPidScope(pid: number | undefined, meta?: Record<string, unknown>): number | null {
+  if (typeof meta?.detectedPid === 'number') return meta.detectedPid
+  if (typeof meta?.pidArg === 'string' && /^\d+$/.test(meta.pidArg)) return Number(meta.pidArg)
+  if (typeof pid === 'number') return pid
+  return null
+}
+
+function buildDiagnosticIfEnabled(
+  diagnosticOptions: ReturnType<typeof validateDiagnosticLogsOptions>,
+  resolvedPlatform: 'android' | 'ios',
+  response: { device: { platform: string; id: string }; source?: string; meta?: Record<string, unknown> },
+  logs: import('../types.js').StructuredLogEntry[],
+  appId: string | undefined,
+  pid: number | undefined,
+  effectiveLimit: number | undefined
+) {
+  if (!diagnosticOptions.diagnosticMode) return undefined
+  return buildDiagnosticLogResult({
+    logs,
+    platform: response.device.platform === 'ios' ? 'ios' : resolvedPlatform,
+    deviceId: response.device.id,
+    collectionSource: response.source ?? 'broad',
+    appId,
+    pidScope: resolveLogPidScope(pid, response.meta),
+    rawLimitApplied: typeof effectiveLimit === 'number' && effectiveLimit > 0 ? effectiveLimit : 50,
+    options: diagnosticOptions,
+    evidence: {
+      session_id: evidenceSessionId(),
+      correlation_id: currentEvidenceCorrelationId() ?? null,
+      action_id: currentEvidenceActionId() ?? null,
+      association: null
+    }
+  })
+}
 
 export class ToolsObserve {
   static getLatestStateDelta(platform: 'android' | 'ios', deviceId: string) {
@@ -71,21 +109,25 @@ export class ToolsObserve {
     return await withResolvedDevice(resolved, () => (observe as AndroidObserve).getCurrentScreen(resolved.id))
   }
 
-  static async getLogsHandler({ platform, appId, deviceId, pid, tag, level, contains, since_seconds, limit, lines }: { platform?: 'android' | 'ios', appId?: string, deviceId?: string, pid?: number, tag?: string, level?: string, contains?: string, since_seconds?: number, limit?: number, lines?: number }) {
+  static async getLogsHandler({ platform, appId, deviceId, pid, tag, level, contains, since_seconds, limit, lines, diagnosticMode, includeCategories, maxDiagnosticEntries }: { platform?: 'android' | 'ios', appId?: string, deviceId?: string, pid?: number, tag?: string, level?: string, contains?: string, since_seconds?: number, limit?: number, lines?: number, diagnosticMode?: unknown, includeCategories?: unknown, maxDiagnosticEntries?: unknown }) {
+    const diagnosticOptions = validateDiagnosticLogsOptions({ diagnosticMode, includeCategories, maxDiagnosticEntries })
     const { observe, resolved } = await ToolsObserve.resolveObserve(platform, deviceId, appId)
-    const filters = { appId, deviceId: resolved.id, pid, tag, level, contains, since_seconds, limit: limit ?? lines }
+    const effectiveLimit = limit ?? lines
+    const filters = { appId, deviceId: resolved.id, pid, tag, level, contains, since_seconds, limit: effectiveLimit }
 
     // Validate filters
     if (level && !['VERBOSE', 'DEBUG', 'INFO', 'WARN', 'ERROR'].includes(level.toString().toUpperCase())) {
-      return { device: resolved, logs: [], crashLines: [], logCount: 0, error: { code: 'INVALID_FILTER', message: `Unsupported level filter: ${level}` } }
+      return { device: resolved, logs: [], crashLines: [], logCount: 0, source: undefined as string | undefined, meta: undefined as Record<string, unknown> | undefined, diagnostic: undefined as ReturnType<typeof buildDiagnosticLogResult> | undefined, error: { code: 'INVALID_FILTER', message: `Unsupported level filter: ${level}` } }
     }
 
     const response = await withResolvedDevice(resolved, () => observe.getLogs(filters))
     const logs = Array.isArray(response.logs) ? response.logs : []
     const crashLines = logs.filter(entry => /FATAL EXCEPTION/i.test(entry.message))
+    const resolvedPlatform: 'android' | 'ios' = resolved.platform === 'ios' ? 'ios' : 'android'
+    const diagnostic = buildDiagnosticIfEnabled(diagnosticOptions, resolvedPlatform, response, logs, appId, pid, effectiveLimit)
     const anyFilterApplied = !!(appId || pid || tag || level || contains || since_seconds)
-    if (anyFilterApplied && logs.length === 0) return { device: response.device, logs: [], crashLines: [], logCount: 0, source: response.source, meta: response.meta, error: { code: 'LOGS_UNAVAILABLE', message: 'No logs match filters' } }
-    return { device: response.device, logs, crashLines, logCount: response.logCount, source: response.source, meta: response.meta }
+    if (anyFilterApplied && logs.length === 0) return { device: response.device, logs: [], crashLines: [], logCount: 0, source: response.source, meta: response.meta, ...(diagnostic ? { diagnostic } : {}), error: { code: 'LOGS_UNAVAILABLE', message: 'No logs match filters' } }
+    return { device: response.device, logs, crashLines, logCount: response.logCount, source: response.source, meta: response.meta, ...(diagnostic ? { diagnostic } : {}), error: undefined as { code: string; message: string } | undefined }
   }
 
   static async startLogStreamHandler({ platform, packageName, level, sessionId, deviceId }: { platform?: 'android' | 'ios', packageName: string, level?: 'error' | 'warn' | 'info' | 'debug', sessionId?: string, deviceId?: string }) {

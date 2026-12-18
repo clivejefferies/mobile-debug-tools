@@ -8,6 +8,13 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [Unreleased]
+
+- Add opt-in evidence-based diagnostic log filtering to `get_logs` (#87):
+  - Added `diagnosticMode`, `includeCategories`, and `maxDiagnosticEntries` (`1..200`) options while preserving raw `get_logs` output by default.
+  - Added deterministic classification (`crash`, `app_error`, `system_error`, `timeout`, `background_noise`, `unknown`), noise summaries, time bounds, truncation metadata, provenance (`unsupported_signals`), and `evidence_correlation` with explicit non-causality notice.
+  - Added conservative credential/token redaction and 512-char excerpt bounding in `src/observe/logs/redact.ts`.
+
 ## [0.39.1]
 
 - Add `long_press` MCP tool for bounded long-press gestures across Android and iOS (#86):

@@ -28,6 +28,22 @@ export const observeTools: Tool[] = [
         lines: {
           type: 'number',
           description: 'Legacy - number of log lines (android only)'
+        },
+        diagnosticMode: {
+          type: 'boolean',
+          description: 'Opt-in structured diagnostic signal view with deterministic classification, noise summary, provenance, and redaction'
+        },
+        includeCategories: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['crash', 'app_error', 'system_error', 'timeout', 'background_noise', 'unknown']
+          },
+          description: 'Diagnostic categories to include in signals when diagnosticMode is true'
+        },
+        maxDiagnosticEntries: {
+          type: 'number',
+          description: 'Maximum number of diagnostic signal entries to return when diagnosticMode is true (1..200, default 50)'
         }
       },
       required: ['platform']
