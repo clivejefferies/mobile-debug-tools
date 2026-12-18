@@ -97,10 +97,12 @@ export function _nextControlRatio(
     if (nextRatio === null) {
       nextRatio = last.ratio + ((targetValue - observed) / range)
     }
-    let clamped = Math.max(0, Math.min(1, nextRatio))
-    if (Math.abs(clamped - last.ratio) < 0.002) {
+    const clamped = Math.max(0, Math.min(1, nextRatio))
+    const prevSample = samples.length >= 2 ? samples[samples.length - 2]! : null
+    const stalled = clamped === last.ratio || (prevSample !== null && prevSample.value === last.value)
+    if (stalled && Math.abs(clamped - last.ratio) < 0.002) {
       const minStep = Math.max(0.015, 1 / range)
-      clamped = Math.max(0, Math.min(1, last.ratio + (Math.sign(targetValue - observed) * minStep)))
+      return Math.max(0, Math.min(1, last.ratio + (Math.sign(targetValue - observed) * minStep)))
     }
     return clamped
   }

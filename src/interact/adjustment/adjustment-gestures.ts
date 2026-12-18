@@ -2,8 +2,15 @@ import { _controlAxis, _nextControlRatio, _buildControlPoint, _buildAdjustmentPr
 import { recordAdjustment, succeedAdjustment, failAdjustment, type AdjustmentState, type AdjustmentDependencies, type Iteration, type StrategyOutcome } from './adjustment-context.js'
 import { verifyControl } from './adjustment-semantic.js'
 
+function syncSampleRange(s: AdjustmentState, range: { min: number; max: number }) {
+  if (s.sampleRange && (s.sampleRange.min !== range.min || s.sampleRange.max !== range.max)) {
+    s.samples = []
+  }
+  s.sampleRange = { min: range.min, max: range.max }
+}
 function points(s: AdjustmentState, p: Iteration) {
   const bounds = p.bounds!, range = p.valueRange!, value = p.currentValue!
+  syncSampleRange(s, range)
   const axis = _controlAxis(p.element, bounds)
   const targetRatio = _nextControlRatio(s.samples, bounds, p.normalizedTargetValue, value, range.min, range.max, axis)
   return { axis, targetRatio, target: _buildControlPoint(bounds, targetRatio, axis),

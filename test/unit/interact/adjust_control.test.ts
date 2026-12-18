@@ -1262,6 +1262,142 @@ async function run() {
     assert.strictEqual(disabledAfterSwipeRes.success, false)
     assert.strictEqual(disabledAfterSwipeRes.failure_code, 'ELEMENT_NOT_INTERACTABLE')
 
+    // PR #121 review fixes: preserve small secant steps, reset samples on range change, and scale raw_value range
+    let fineValue = 250
+    const mapFine = (x: number) => Math.max(0, Math.min(1000, Math.round(((x - 48) / 1184) * 1000)))
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'android', id: 'mock-device', osVersion: '14', model: 'Pixel', simulator: true },
+      screen: '',
+      resolution: { width: 1280, height: 2400 },
+      elements: [{
+        text: 'Fine slider',
+        type: 'android.widget.SeekBar',
+        clickable: true,
+        enabled: true,
+        visible: true,
+        bounds: [0, 700, 1280, 766],
+        index: 0,
+        state: { value: fineValue, raw_value: fineValue, value_range: { min: 0, max: 1000 }, step: 1 }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => {
+      fineValue = mapFine(x)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, coordinates: { x, y } }
+    }
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      fineValue = mapFine(x2)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'passed',
+      success: true,
+      element: { text: 'Fine slider', type: 'android.widget.SeekBar', bounds: [0, 700, 1280, 766], index: 0, state: { value: fineValue, raw_value: fineValue, value_range: { min: 0, max: 1000 }, step: 1 } },
+      observed_state: { property: 'value', value: fineValue, raw_value: fineValue },
+      reason: 'fine slider readback'
+    })
+    const fineRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'Fine slider' },
+      property: 'value',
+      targetValue: 55,
+      tolerance: 0,
+      maxAttempts: 5,
+      platform: 'android'
+    })
+    assert.strictEqual(fineRes.success, true, 'small secant correction should converge on 0..1000 slider')
+    assert.strictEqual(fineRes.actual_state?.value, 55)
+
+    // Range change mid-adjustment invalidates old calibration samples
+    let shiftRangeMax = 100
+    let shiftValue = 25
+    const mapShift = (x: number) => Math.max(0, Math.min(shiftRangeMax, Math.round(((x - 48) / 1184) * shiftRangeMax)))
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'android', id: 'mock-device', osVersion: '14', model: 'Pixel', simulator: true },
+      screen: '',
+      resolution: { width: 1280, height: 2400 },
+      elements: [{
+        text: 'Shifting slider',
+        type: 'android.widget.SeekBar',
+        clickable: true,
+        enabled: true,
+        visible: true,
+        bounds: [0, 700, 1280, 766],
+        index: 0,
+        state: { value: shiftValue, raw_value: shiftValue, value_range: { min: 0, max: shiftRangeMax }, step: 1 }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => {
+      shiftValue = mapShift(x)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, coordinates: { x, y } }
+    }
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      shiftRangeMax = 1000
+      shiftValue = mapShift(x2)
+      return { device: { platform: platform || 'android', id: deviceId || 'mock-device', osVersion: '14', model: 'Pixel', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'passed',
+      success: true,
+      element: { text: 'Shifting slider', type: 'android.widget.SeekBar', bounds: [0, 700, 1280, 766], index: 0, state: { value: shiftValue, raw_value: shiftValue, value_range: { min: 0, max: shiftRangeMax }, step: 1 } },
+      observed_state: { property: 'value', value: shiftValue, raw_value: shiftValue },
+      reason: 'shifting slider readback'
+    })
+    const shiftRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'Shifting slider' },
+      property: 'value',
+      targetValue: 26,
+      tolerance: 0,
+      maxAttempts: 5,
+      platform: 'android'
+    })
+    assert.strictEqual(shiftRes.success, true, 'resetting samples on range change should converge')
+    assert.strictEqual(shiftRes.actual_state?.value, 26)
+
+    // iOS raw_value adjustment uses 0..1 tolerance instead of 0..100
+    let iosRawValue = 0.25
+    let iosRawDispatches = 0
+    ;(Observe as any).ToolsObserve.getUITreeHandler = async () => ({
+      device: { platform: 'ios', id: 'mock-ios', osVersion: '26.4', model: 'iPhone', simulator: true },
+      screen: '',
+      resolution: { width: 402, height: 874 },
+      elements: [{
+        text: 'iOS slider',
+        type: 'Slider',
+        clickable: true,
+        enabled: true,
+        visible: true,
+        bounds: [24, 442, 378, 476],
+        index: 0,
+        state: { value: Math.round(iosRawValue * 100), raw_value: iosRawValue, value_range: { min: 0, max: 100 } }
+      }]
+    })
+    ;(ToolsInteract as any).tapHandler = async ({ platform, x, y, deviceId }: any) => {
+      iosRawDispatches++
+      iosRawValue = Number(Math.max(0, Math.min(1, (x - 48) / (354 - 48))).toFixed(2))
+      return { device: { platform: platform || 'ios', id: deviceId || 'mock-ios', osVersion: '26.4', model: 'iPhone', simulator: true }, success: true, coordinates: { x, y } }
+    }
+    ;(ToolsInteract as any).swipeHandler = async ({ platform, x1, y1, x2, y2, duration, deviceId }: any) => {
+      iosRawDispatches++
+      iosRawValue = Number(Math.max(0, Math.min(1, (x2 - 48) / (354 - 48))).toFixed(2))
+      return { device: { platform: platform || 'ios', id: deviceId || 'mock-ios', osVersion: '26.4', model: 'iPhone', simulator: true }, success: true, start: [x1, y1], end: [x2, y2], duration }
+    }
+    ;(ToolsInteract as any).expectStateHandler = async () => ({
+      status: 'passed',
+      success: true,
+      element: { text: 'iOS slider', type: 'Slider', bounds: [24, 442, 378, 476], index: 0, state: { value: Math.round(iosRawValue * 100), raw_value: iosRawValue, value_range: { min: 0, max: 100 } } },
+      observed_state: { property: 'raw_value', value: iosRawValue, raw_value: iosRawValue },
+      reason: 'ios raw_value readback'
+    })
+    const iosRawRes = await ToolsInteract.adjustControlHandler({
+      selector: { text: 'iOS slider' },
+      property: 'raw_value',
+      targetValue: 0.75,
+      maxAttempts: 5,
+      platform: 'ios'
+    })
+    assert.strictEqual(iosRawRes.success, true)
+    assert.ok(iosRawDispatches >= 1, 'raw_value adjustment must dispatch input instead of passing with 0..100 tolerance')
+    assert.strictEqual(iosRawRes.target_state.tolerance, 0.01)
+
     console.log('adjust_control unit tests passed')
   } finally {
     ;(Observe as any).ToolsObserve.getUITreeHandler = originalGetUITreeHandler
