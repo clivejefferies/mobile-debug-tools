@@ -261,10 +261,11 @@ Prefer `start_http_trace` / `get_http_trace` / `stop_http_trace` over `get_netwo
 when you need real HTTPS status codes, timings, headers, or payloads (`get_network_activity`
 only scrapes plain-text OS logs and misses silent HTTPS traffic).
 
-- **Session workflow**: call `start_http_trace` (pass `appId` + `restartApp: true` if the app is already
-  running, and `includeHosts` / `excludeHosts` to keep telemetry noise out of the ring buffer) → exercise the
+- **Session workflow**: call `start_http_trace` (pass `appId` + `restartApp: true` when the app is already
+  running, `includeHeaders: true` / `includeBodies: true` when you plan to inspect request details via
+  `eventId`, and `includeHosts` / `excludeHosts` to keep telemetry noise out of the ring buffer) → exercise the
   app flow → call `get_http_trace` (use `waitForMs` up to 30000 for slow API calls, `summaryOnly: true` for
-  lightweight lists, and `eventId` to inspect one request's full headers/body) → always finish with
+  lightweight lists, and `eventId` to inspect one request's captured headers/body) → always finish with
   `stop_http_trace`.
 - **Android `proxy` mode**: routes via `adb reverse --no-rebind` and `settings put global http_proxy` (never
   overwrites a pre-existing user proxy; restores `:0` on stop). Defaults to a reusable local dev CA
@@ -272,9 +273,9 @@ only scrapes plain-text OS logs and misses silent HTTPS traffic).
   `src/debug/res/raw/mcp_debug_ca.pem` with `<debug-overrides>` in `src/debug/res/xml/network_security_config.xml`
   (or installing it in emulator Settings for `<certificates src="user"/>`) is needed once per root CA across
   reused sessions; pass `rotateCa: true` to regenerate it (re-copy/rebuild or reinstall after rotation or
-  automatic root replacement) or `caMode: "ephemeral"` for a per-session CA. Pass `restartApp: true` (or call
-  `restart_app`) after `start_http_trace` so existing HTTP connection pools pick up `http_proxy`. Release
-  builds ignore `<debug-overrides>`.
+  automatic root replacement) or `caMode: "ephemeral"` for a per-session CA. Pass `restartApp: true` to
+  `start_http_trace` (or call `restart_app` afterward) so existing HTTP connection pools pick up `http_proxy`.
+  Release builds ignore `<debug-overrides>`.
 - **iOS Simulator `proxy` mode**: installs this session's 15-minute ephemeral CA via `simctl keychain add-root-cert`
   and never modifies macOS system proxy (`networksetup`). `start_app` and `restart_app` automatically inject
   `SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:<port>` while a proxy trace is active on that simulator (apps still

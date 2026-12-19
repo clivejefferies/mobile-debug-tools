@@ -9,6 +9,7 @@ import {
   isSensitiveHeader,
   matchesHostFilters,
   redactHeaders,
+  redactUrl,
   sanitizeBody,
   startEmbeddedHttpProxy,
   type HttpTraceManagerDeps
@@ -50,6 +51,28 @@ function testRedactionPrecision(): void {
   assert.ok(!sanitized.preview.includes('tok-secret-999'))
   assert.ok(!sanitized.preview.includes('sid-secret-888'))
   assert.ok(!sanitized.preview.includes('jwt-secret-777'))
+
+  // Scalar session credentials and credential arrays/wrapper objects are still redacted
+  assert.equal(redactUrl('https://example.test/v1?session=abc123'), 'https://example.test/v1?session=[REDACTED]')
+  const strictBody = sanitizeBody(
+    Buffer.from(JSON.stringify({
+      session: 'scalar-sess-secret',
+      token: ['arr-secret-1'],
+      password: ['hunter2'],
+      apiKey: { value: 'wrapped-key-secret' }
+    }), 'utf8'),
+    'application/json',
+    4096
+  )
+  assert.ok(strictBody.preview)
+  const strictParsed = JSON.parse(strictBody.preview) as Record<string, unknown>
+  assert.equal(strictParsed.session, '[REDACTED]')
+  assert.equal(strictParsed.token, '[REDACTED]')
+  assert.equal(strictParsed.password, '[REDACTED]')
+  assert.equal(strictParsed.apiKey, '[REDACTED]')
+  assert.ok(!strictBody.preview.includes('hunter2'))
+  assert.ok(!strictBody.preview.includes('arr-secret-1'))
+  assert.ok(!strictBody.preview.includes('wrapped-key-secret'))
 
   // Broad header redaction catches firebase-instance-id-token and custom auth/secret/key/cookie headers
   assert.equal(isSensitiveHeader('firebase-instance-id-token'), true)
@@ -215,6 +238,11 @@ async function testManagerWarningsHintsWaitAndIosProxyLookup(): Promise<void> {
   assert.equal(waited.events.length, 1)
   assert.ok((waited.waited_ms ?? 9999) < 1500)
   await mgr.stop('and-warn')
+
+  // Stopped trace queried with waitForMs > 0 still returns waited_ms: 0 immediately
+  const stoppedWait = await mgr.getAsync(validateGetHttpTraceInput({ sessionId: 'and-warn', waitForMs: 5000 }))
+  assert.equal(stoppedWait.status, 'stopped')
+  assert.equal(stoppedWait.waited_ms, 0)
 
   // iOS active proxy port lookup for start_app / restart_app auto-wiring
   assert.equal(mgr.getActiveProxyPort('ios', 'SIM-UDID-1'), null)

@@ -6,12 +6,11 @@
 
 ## 1. JSON & Header Redaction Precision (#3)
 
-- **Narrow sensitive key matching (`isSensitiveKey` in `src/observe/network/http-trace/redact.ts`):**
-  - Remove bare `'session'` from `SENSITIVE_NORMALIZED_KEYS`.
-  - Keep/include explicit session credential keys: `'sessionid'`, `'sessiontoken'`, `'sessionkey'`, `'sessionsecret'`, `'phpsessid'`, `'jsessionid'`, `'connectsid'`.
-- **Recursive JSON redaction (`redactJsonValue`):**
-  - When a key matches `isSensitiveKey(k)` and its value is a **non-null object or array**, recurse into its children instead of wiping the entire subtree.
-  - Redact primitive/scalar values (`string`, `number`, `boolean`) on sensitive keys to `'[REDACTED]'`.
+- **Preserve scalar `session` protection (`isSensitiveKey` in `src/observe/network/http-trace/redact.ts`):**
+  - Keep `'session'` alongside `'sessionid'`, `'sessiontoken'`, `'sessionkey'`, `'sessionsecret'`, `'phpsessid'`, `'jsessionid'`, `'connectsid'` so scalar values (`?session=abc`, form `session=abc`, header `session`, JSON scalar `{"session":"abc"}`) remain redacted.
+- **Domain-object vs strict credential JSON redaction (`redactJsonValue`):**
+  - For container-friendly keys (`session`, `auth`), recurse into non-null plain objects (keeping `data.session` and `data.auth.provider` readable while redacting inner secrets).
+  - For strict credential keys (`token`, `password`, `secret`, `apikey`, `sessionToken`, etc.), redact the entire value — including arrays (`{"token":["secret"]}`, `{"password":["hunter2"]}`) and wrapper objects (`{"token":{"value":"abc"}}`).
 - **Broader header redaction (`isSensitiveHeader`):**
   - Redact any HTTP header whose normalized name matches `isSensitiveKey` **or** contains any of `token`, `secret`, `key`, `auth`, or `cookie` (catching `firebase-instance-id-token`, `x-csrf-token`, `x-api-key`, etc.).
 

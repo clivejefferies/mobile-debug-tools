@@ -18,6 +18,7 @@ export type HttpTraceFailureCode =
   | 'MANUAL_CA_TRUST_REQUIRED'
   | 'PROXY_NOT_CONFIGURED'
   | 'PINNING_DETECTED'
+  | 'DEBUGGER_PAUSED'
   | 'START_FAILED'
 
 export const HTTP_TRACE_DEFAULTS = {

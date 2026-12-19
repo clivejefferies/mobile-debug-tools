@@ -341,6 +341,16 @@ export async function waitForMatchingTraceEvent(
   waitForMs: number
 ): Promise<number> {
   const startedAt = Date.now()
+  const hasMatch = () => rec.session.query({
+    limit: 1,
+    urlContains: input.urlContains,
+    method: input.method,
+    statusClass: input.statusClass,
+    includeHosts: input.includeHosts,
+    excludeHosts: input.excludeHosts,
+    eventId: input.eventId
+  }).events.length > 0
+
   await new Promise<void>((resolve) => {
     let settled = false
     const finish = () => {
@@ -350,20 +360,12 @@ export async function waitForMatchingTraceEvent(
       unsubscribe()
       resolve()
     }
-    const timer = setTimeout(finish, waitForMs)
     const unsubscribe = rec.session.subscribe((evt) => {
-      if (evt === null) { finish(); return }
-      const matched = rec.session.query({
-        limit: 1,
-        urlContains: input.urlContains,
-        method: input.method,
-        statusClass: input.statusClass,
-        includeHosts: input.includeHosts,
-        excludeHosts: input.excludeHosts,
-        eventId: input.eventId
-      })
-      if (matched.events.length > 0) finish()
+      if (evt === null || hasMatch()) finish()
     })
+    const timer = setTimeout(finish, waitForMs)
+    // Re-check immediately after subscribing to close any race with concurrent record()/stop()
+    if (!rec.ingesting || rec.status !== 'active' || hasMatch()) finish()
   })
   return Math.max(0, Date.now() - startedAt)
 }

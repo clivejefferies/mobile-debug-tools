@@ -73,15 +73,16 @@ export class iOSManage {
     validateBundleId(bundleId)
     try {
       markDispatchStarted()
-      const activeProxyPort = httpTraces.getActiveProxyPort('ios', deviceId)
+      const device = await getIOSDeviceMetadata(deviceId)
+      const targetId = device.id || deviceId
+      const activeProxyPort = httpTraces.getActiveProxyPort('ios', targetId)
       const launchEnv = activeProxyPort !== null
         ? { ...process.env, SIMCTL_CHILD_MCP_HTTP_PROXY: `127.0.0.1:${activeProxyPort}` }
         : undefined
-      const result = await evidenceDispatch({ platform: 'ios', id: deviceId }, () =>
-        execCommand(['simctl', 'launch', deviceId, bundleId], deviceId, launchEnv)
+      const result = await evidenceDispatch({ platform: 'ios', id: targetId }, () =>
+        execCommand(['simctl', 'launch', targetId, bundleId], targetId, launchEnv)
       )
-      const device = await getIOSDeviceMetadata(deviceId)
-      const fingerprint = observe ? await new iOSObserve().getScreenFingerprint(deviceId).catch(() => null) : null
+      const fingerprint = observe ? await new iOSObserve().getScreenFingerprint(targetId).catch(() => null) : null
       const pidMatch = result.output.match(/:\s*(\d+)\s*$/)
       return {
         device,

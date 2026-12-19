@@ -352,7 +352,8 @@ export class HttpTraceManager {
   async getAsync(input: GetHttpTraceInput, actionRef?: ActionRef) {
     const waitForMs = input.waitForMs ?? 0
     const rec = this.records.get(input.sessionId)
-    if (!rec || waitForMs <= 0 || rec.status !== 'active') return this.get(input, actionRef)
+    if (!rec || waitForMs <= 0) return this.get(input, actionRef)
+    if (rec.status !== 'active' || !rec.ingesting) return this.get(input, actionRef, 0)
     const initial = this.get(input, actionRef, 0)
     if (initial.events.length > 0) return initial
     const waitedMs = await waitForMatchingTraceEvent(rec, input, waitForMs)
