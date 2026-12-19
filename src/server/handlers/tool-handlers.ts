@@ -86,7 +86,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
   get_network_activity: handleGetNetworkActivity
 }
 
-for (const name of ['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'run_journey', 'adjust_control']) {
+for (const name of ['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'get_http_trace', 'run_journey', 'adjust_control']) {
   toolHandlers[name] = correlatedHandler(name, toolHandlers[name], name === 'adjust_control', name === 'run_journey')
 }
 

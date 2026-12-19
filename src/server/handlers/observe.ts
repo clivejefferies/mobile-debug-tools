@@ -7,8 +7,8 @@ import {
   validateStartHttpTraceInput,
   validateStopHttpTraceInput
 } from '../../contracts/http-trace.js'
-import { httpTraces } from '../../observe/network/http-trace/index.js'
-import { validateActionRef } from '../../observe/evidence.js'
+import { httpTraces, buildSetupGuidance } from '../../observe/network/http-trace/index.js'
+import { bindEvidenceDevice, validateActionRef } from '../../observe/evidence.js'
 import { benchmarkStage } from '../../utils/benchmark-metrics.js'
 import { withObservationContext } from '../../observe/performance-metrics.js'
 import {
@@ -155,7 +155,19 @@ export async function handleStopLogStream(args: ToolCallArgs) {
 }
 
 export async function handleStartHttpTrace(args: ToolCallArgs) {
-  const input = validateStartHttpTraceInput(args)
+  let input
+  try {
+    input = validateStartHttpTraceInput(args)
+  } catch (error) {
+    const platform = args.platform === 'ios' ? 'ios' : 'android'
+    const mode = args.mode === 'instrumentation' ? 'instrumentation' : 'proxy'
+    return wrapResponse({
+      success: false,
+      failure_code: 'INVALID_ARGUMENT',
+      error: error instanceof Error ? error.message : String(error),
+      setup_guidance: buildSetupGuidance(platform, mode)
+    })
+  }
   const res = await httpTraces.start(input)
   return wrapResponse(res)
 }
@@ -164,6 +176,7 @@ export async function handleGetHttpTrace(args: ToolCallArgs) {
   const input = validateGetHttpTraceInput(args)
   const actionRef = validateActionRef(args.actionRef)
   const res = httpTraces.get(input, actionRef)
+  if ('device' in res && res.device) bindEvidenceDevice(res.device)
   return wrapResponse(res)
 }
 

@@ -20,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.util.List;
+import java.util.Map;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
@@ -110,6 +112,15 @@ public class MainActivity extends Activity {
     long startedAtMs = System.currentTimeMillis();
     HttpsURLConnection conn = null;
     String reqBody = "{\"item\":\"widget\",\"apiKey\":\"android-body-secret-555\",\"qty\":2}";
+    if ("pinned_https".equals(mode) && (pinSpki == null || pinSpki.isEmpty())) {
+      final String uiStatus = "STATUS ERROR MISSING_PIN_SPKI " + runTag;
+      final String uiDetail = "DETAIL pinned_https requires non-empty pin_spki";
+      mainHandler.post(() -> {
+        statusView.setText(uiStatus);
+        detailView.setText(uiDetail);
+      });
+      return;
+    }
     try {
       URL url = new URL(urlStr);
       conn = "direct_bypass".equals(mode)
@@ -151,10 +162,16 @@ public class MainActivity extends Activity {
       int code = conn.getResponseCode();
       InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
       String respText = readStream(is);
+      JSONObject actualResHeaders = new JSONObject();
+      for (Map.Entry<String, List<String>> entry : conn.getHeaderFields().entrySet()) {
+        if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isEmpty()) {
+          actualResHeaders.put(entry.getKey(), String.join(", ", entry.getValue()));
+        }
+      }
       long completedAtMs = System.currentTimeMillis();
 
       if (instrument && !"direct_bypass".equals(mode)) {
-        emitInstrumentation(urlStr, code, null, null, startedAtMs, completedAtMs, reqBody, respText);
+        emitInstrumentation(urlStr, code, null, null, startedAtMs, completedAtMs, reqBody, respText, actualResHeaders);
       }
       final String uiStatus = "STATUS HTTP " + code + " " + runTag;
       final String uiDetail = "DETAIL durationMs=" + (completedAtMs - startedAtMs);
@@ -167,7 +184,7 @@ public class MainActivity extends Activity {
       String errClass = e.getClass().getSimpleName();
       String errMsg = e.getMessage() != null ? e.getMessage() : errClass;
       if (instrument && !"direct_bypass".equals(mode)) {
-        emitInstrumentation(urlStr, null, errClass, errMsg, startedAtMs, completedAtMs, reqBody, null);
+        emitInstrumentation(urlStr, null, errClass, errMsg, startedAtMs, completedAtMs, reqBody, null, null);
       }
       final String uiStatus = "STATUS ERROR " + errClass + " " + runTag;
       final String uiDetail = "DETAIL " + errMsg;
@@ -188,7 +205,8 @@ public class MainActivity extends Activity {
       long startedAtMs,
       long completedAtMs,
       String reqBody,
-      String respBody) {
+      String respBody,
+      JSONObject actualResHeaders) {
     try {
       JSONObject evt = new JSONObject();
       evt.put("method", "POST");
@@ -205,9 +223,11 @@ public class MainActivity extends Activity {
       reqHeaders.put("Authorization", "Bearer android-header-secret-222");
       reqHeaders.put("Cookie", "sid=android-cookie-secret-333");
       evt.put("requestHeaders", reqHeaders);
-      JSONObject resHeaders = new JSONObject();
-      resHeaders.put("Content-Type", "application/json; charset=utf-8");
-      evt.put("responseHeaders", resHeaders);
+      if (actualResHeaders != null) {
+        evt.put("responseHeaders", actualResHeaders);
+      } else {
+        evt.put("responseHeaders", JSONObject.NULL);
+      }
       evt.put("requestBody", reqBody != null ? reqBody : JSONObject.NULL);
       evt.put("responseBody", respBody != null ? respBody : JSONObject.NULL);
       Log.i("MCPHttp", "MCP_HTTP_INSTRUMENTATION " + evt.toString());

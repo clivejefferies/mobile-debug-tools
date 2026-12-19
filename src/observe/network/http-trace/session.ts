@@ -6,7 +6,7 @@ import {
   type HttpStatusClass,
   type HttpTracePlatform
 } from '../../../contracts/http-trace.js'
-import { redactHeaders, redactInlineSecrets, redactUrl, sanitizeBody } from './redact.js'
+import { redactErrorDetail, redactHeaders, redactUrl, sanitizeBody } from './redact.js'
 
 export interface HttpTraceSessionOptions {
   sessionId: string
@@ -34,7 +34,9 @@ export interface RawHttpEventInput {
   requestHeaders?: Record<string, string | string[] | undefined>
   responseHeaders?: Record<string, string | string[] | undefined>
   requestBody?: Buffer | null
+  requestBodyByteLength?: number
   responseBody?: Buffer | null
+  responseBodyByteLength?: number
 }
 
 export interface HttpEventFilter {
@@ -93,7 +95,7 @@ export class HttpTraceSession {
     this.platform = options.platform
     this.deviceId = options.deviceId
     this.attribution = options.attribution
-    this.appId = options.appId ?? null
+    this.appId = options.attribution === 'device_proxy_unattributed' ? null : (options.appId ?? null)
     this.includeHeaders = options.includeHeaders
     this.includeBodies = options.includeBodies
     this.maxHeaders = options.maxHeaders
@@ -133,15 +135,31 @@ export class HttpTraceSession {
     return null
   }
 
+  private resolveBodies(
+    input: RawHttpEventInput,
+    reqContentType: string | undefined,
+    resContentType: string | undefined
+  ) {
+    if (!this.includeBodies) return { requestBody: null, responseBody: null }
+    return {
+      requestBody: sanitizeBody(input.requestBody, reqContentType, this.maxBodyBytes, input.requestBodyByteLength),
+      responseBody: sanitizeBody(input.responseBody, resContentType, this.maxBodyBytes, input.responseBodyByteLength)
+    }
+  }
+
   record(input: RawHttpEventInput): CapturedHttpTraceEvent {
     const reqHeaderResult = this.includeHeaders ? redactHeaders(input.requestHeaders, this.maxHeaders) : null
     const resHeaderResult = this.includeHeaders ? redactHeaders(input.responseHeaders, this.maxHeaders) : null
-    const reqContentType = readHeader(input.requestHeaders, 'content-type')
-    const resContentType = readHeader(input.responseHeaders, 'content-type')
     const statusCode = input.statusCode
     const networkError = input.networkError ?? null
     if (networkError === 'tls_handshake_failed') this.tlsHandshakeFailures += 1
     const isSuccess = networkError === null && statusCode !== null && statusCode >= 200 && statusCode < 400
+    const isUnattributed = this.attribution === 'device_proxy_unattributed'
+    const bodies = this.resolveBodies(
+      input,
+      readHeader(input.requestHeaders, 'content-type'),
+      readHeader(input.responseHeaders, 'content-type')
+    )
 
     const event: CapturedHttpTraceEvent = {
       id: `${this.sessionId}-evt-${++this.sequence}`,
@@ -149,22 +167,22 @@ export class HttpTraceSession {
       platform: this.platform,
       deviceId: this.deviceId,
       attribution: this.attribution,
-      appId: input.appId ?? this.appId,
-      pid: input.pid ?? null,
+      appId: isUnattributed ? null : (input.appId ?? this.appId),
+      pid: isUnattributed ? null : (input.pid ?? null),
       method: input.method.toUpperCase(),
       url: redactUrl(input.url),
       statusCode,
       status: isSuccess ? 'success' : 'failure',
       networkError,
-      errorDetail: input.errorDetail ? redactInlineSecrets(input.errorDetail).slice(0, 256) : null,
+      errorDetail: input.errorDetail ? redactErrorDetail(input.errorDetail, 256) : null,
       startedAtMs: input.startedAtMs,
       completedAtMs: input.completedAtMs,
       durationMs: Math.max(0, input.completedAtMs - input.startedAtMs),
       requestHeaders: reqHeaderResult ? reqHeaderResult.headers : null,
       responseHeaders: resHeaderResult ? resHeaderResult.headers : null,
       headersTruncated: Boolean(reqHeaderResult?.truncated || resHeaderResult?.truncated),
-      requestBody: this.includeBodies ? sanitizeBody(input.requestBody, reqContentType, this.maxBodyBytes) : null,
-      responseBody: this.includeBodies ? sanitizeBody(input.responseBody, resContentType, this.maxBodyBytes) : null,
+      requestBody: bodies.requestBody,
+      responseBody: bodies.responseBody,
       actionAssociation: this.matchAction(input.startedAtMs, input.completedAtMs)
     }
 
@@ -229,12 +247,17 @@ function decodeOptionalBody(base64?: string | null, text?: string | null): Buffe
   return null
 }
 
-export function parseInstrumentationLine(line: string, session: HttpTraceSession): CapturedHttpTraceEvent | null {
+export function parseInstrumentationLine(
+  line: string,
+  session: HttpTraceSession,
+  expectedAppId?: string
+): CapturedHttpTraceEvent | null {
   const idx = line.indexOf(HTTP_TRACE_INSTRUMENTATION_PREFIX)
   if (idx === -1) return null
   try {
     const parsed = JSON.parse(line.slice(idx + HTTP_TRACE_INSTRUMENTATION_PREFIX.length).trim()) as ParsedInstrumentationPayload
     if (!parsed.method || !parsed.url) return null
+    if (expectedAppId && parsed.appId !== expectedAppId) return null
     const completed = typeof parsed.completedAtMs === 'number' ? parsed.completedAtMs : Date.now()
     const duration = typeof parsed.durationMs === 'number' ? parsed.durationMs : 0
     const started = typeof parsed.startedAtMs === 'number' ? parsed.startedAtMs : completed - duration

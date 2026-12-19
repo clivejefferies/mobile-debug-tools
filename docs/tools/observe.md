@@ -379,8 +379,10 @@ provide real request/response status codes, timings, and optional bounded header
 - **`stop_http_trace`**: `sessionId` (required, idempotent). Closes sockets, restores Android `http_proxy` to `:0`, removes only its owned `adb reverse` port, stops instrumentation log streams, and shreds ephemeral CA private keys.
 
 ### Safety and platform boundaries
-- Secrets in URLs, headers, cookies, JWTs, Bearer values, and JSON/form bodies are redacted to `[REDACTED]` before storage.
-- Pre-existing Android `http_proxy` values are never overwritten (`USER_PROXY_ACTIVE`).
-- macOS system-wide proxy (`networksetup`) is never modified and `simctl keychain reset` is never run automatically.
-- Certificate-pinned and release (`debuggable=false`) builds fail closed under `proxy` mode; use `mode: "instrumentation"` (emitting `MCP_HTTP_INSTRUMENTATION <json>`) for pinned apps and physical Android devices.
-- Physical iOS proxy automation returns `UNSUPPORTED_PLATFORM`.
+- Server-side redaction replaces known credential keys (camelCase/snake_case tokens, API keys, secrets, passwords, cookies, session IDs), Bearer values, JWTs, URL query/fragment secrets, and truncated JSON secret prefixes with `[REDACTED]` before storage; still inspect and protect captured trace output rather than assuming every custom secret format is caught.
+- In `mode: "instrumentation"`, Android debug builds must log at `INFO` level under tag `MCPHttp` (`Log.i("MCPHttp", "MCP_HTTP_INSTRUMENTATION " + json)`) with matching `appId`; iOS Simulator debug builds must include `appId` in the subsystem or message. Because instrumentation writes to OS logs before the server reads them, **omit or redact sensitive fields in app code before logging**.
+- Pre-existing Android `http_proxy` values are never overwritten (`USER_PROXY_ACTIVE`), and `adb reverse --no-rebind` prevents overwriting existing reverse mappings.
+- If `stop_http_trace` reports `cleanup.warnings` (for example after an ADB disconnect), reconnect the device and call `stop_http_trace` again (incomplete cleanup is retained for retry and shutdown), or manually reset Android with `adb shell settings put global http_proxy :0`.
+- macOS system-wide proxy (`networksetup`) is never modified and `simctl keychain reset` is never run automatically. Each proxy session mints a fresh 15-minute ephemeral CA.
+- Certificate-pinned and release (`debuggable=false`) builds fail closed under `proxy` mode; use `mode: "instrumentation"` for pinned apps and physical Android devices.
+- Physical iOS devices return `UNSUPPORTED_PLATFORM` for both `proxy` and `instrumentation` modes.

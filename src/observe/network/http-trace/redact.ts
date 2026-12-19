@@ -1,26 +1,48 @@
 import type { BoundedHttpBody } from '../../../contracts/http-trace.js'
 
-const SENSITIVE_QUERY_KEYS = new Set([
-  'token', 'access_token', 'refresh_token', 'id_token', 'api_key', 'apikey',
-  'key', 'secret', 'client_secret', 'password', 'passwd', 'pwd', 'code',
-  'sig', 'signature', 'auth', 'authorization', 'session', 'session_id'
+const SENSITIVE_NORMALIZED_KEYS = new Set([
+  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken',
+  'apikey', 'key', 'secret', 'clientsecret', 'password', 'passwd', 'pwd',
+  'code', 'sig', 'signature', 'auth', 'authorization', 'proxyauthorization',
+  'cookie', 'setcookie', 'session', 'sessionid', 'xapikey', 'xauthtoken', 'xaccesstoken'
 ])
 
-const SENSITIVE_HEADER_KEYS = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie',
-  'x-api-key', 'x-auth-token', 'x-access-token', 'api-key'
-])
-
-const SENSITIVE_JSON_KEY_RE = /^(?:token|access_token|refresh_token|id_token|api_?key|secret|client_secret|password|passwd|authorization|cookie|session(?:_id)?)$/i
 const BEARER_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g
 const BINARY_CONTENT_RE = /^(?:application\/(?:octet-stream|pdf|zip|gzip|x-gzip|protobuf|x-protobuf|grpc)|image\/|audio\/|video\/|font\/)/i
-const FALLBACK_QUERY_RE = /([?&](?:token|access_token|api_?key|key|secret|password|code|sig|auth)=)[^&#\s]*/gi
-const PARTIAL_JSON_SECRET_RE = /("(?:token|access_token|refresh_token|id_token|api_?key|secret|client_secret|password|authorization|cookie|session(?:_id)?)"\s*:\s*)"[^"]*"/gi
-const FORM_SECRET_RE = /\b((?:token|access_token|api_?key|secret|password)=)[^&\s]+/gi
+const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>)\]]+/gi
+const JSON_STRING_PAIR_RE = /("([^"\\]+)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)("|$)/g
+const KV_PAIR_RE = /(^|[?&#\s])([^=&#\s]+)=([^&#\s]*)/g
+
+export function isSensitiveKey(rawKey: string): boolean {
+  let decoded = rawKey
+  try {
+    decoded = decodeURIComponent(rawKey)
+  } catch {
+    // keep raw key if percent-encoding is malformed
+  }
+  const normalized = decoded.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return SENSITIVE_NORMALIZED_KEYS.has(normalized)
+}
 
 export function redactInlineSecrets(text: string): string {
   return text.replace(BEARER_RE, '$1 [REDACTED]').replace(JWT_RE, '[REDACTED]')
+}
+
+function redactKeyValuePairs(input: string): string {
+  return input.replace(KV_PAIR_RE, (full, prefix: string, key: string, value: string) => {
+    if (isSensitiveKey(key)) return `${prefix}${key}=[REDACTED]`
+    return `${prefix}${key}=${redactInlineSecrets(value)}`
+  })
+}
+
+function redactFragment(rawHash: string): string {
+  if (!rawHash || rawHash === '#') return rawHash
+  const body = rawHash.slice(1)
+  if (body.includes('=')) {
+    return `#${redactKeyValuePairs(body)}`
+  }
+  return `#${redactInlineSecrets(body)}`
 }
 
 export function redactUrl(rawUrl: string): string {
@@ -31,18 +53,26 @@ export function redactUrl(rawUrl: string): string {
     parsed.password = ''
     const redactedParams: string[] = []
     for (const [key, value] of parsed.searchParams.entries()) {
-      const safeVal = SENSITIVE_QUERY_KEYS.has(key.toLowerCase())
+      const safeVal = isSensitiveKey(key)
         ? '[REDACTED]'
         : encodeURIComponent(redactInlineSecrets(value))
       redactedParams.push(`${encodeURIComponent(key)}=${safeVal}`)
     }
+    const safeHash = redactFragment(parsed.hash)
     parsed.search = ''
+    parsed.hash = ''
     const base = parsed.toString()
     const withCreds = hadCredentials ? base.replace(/^([a-z]+:\/\/)/i, '$1[REDACTED]@') : base
-    return redactedParams.length > 0 ? `${withCreds}?${redactedParams.join('&')}` : withCreds
+    const querySuffix = redactedParams.length > 0 ? `?${redactedParams.join('&')}` : ''
+    return `${withCreds}${querySuffix}${safeHash}`
   } catch {
-    return redactInlineSecrets(rawUrl).replace(FALLBACK_QUERY_RE, '$1[REDACTED]')
+    return redactKeyValuePairs(redactInlineSecrets(rawUrl))
   }
+}
+
+export function redactErrorDetail(detail: string, maxChars = 256): string {
+  const withRedactedUrls = detail.replace(URL_IN_TEXT_RE, (match) => redactUrl(match))
+  return redactKeyValuePairs(redactInlineSecrets(withRedactedUrls)).slice(0, maxChars)
 }
 
 export function redactHeaders(
@@ -56,7 +86,7 @@ export function redactHeaders(
   for (const [rawKey, rawVal] of entries.slice(0, maxHeaders)) {
     const key = rawKey.toLowerCase()
     const joined = Array.isArray(rawVal) ? rawVal.join(', ') : String(rawVal)
-    out[key] = SENSITIVE_HEADER_KEYS.has(key) ? '[REDACTED]' : redactInlineSecrets(joined)
+    out[key] = isSensitiveKey(key) ? '[REDACTED]' : redactInlineSecrets(joined)
   }
   return { headers: out, truncated }
 }
@@ -66,41 +96,72 @@ function redactJsonValue(value: unknown): unknown {
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = SENSITIVE_JSON_KEY_RE.test(k) ? '[REDACTED]' : redactJsonValue(v)
+      out[k] = isSensitiveKey(k) ? '[REDACTED]' : redactJsonValue(v)
     }
     return out
   }
   return typeof value === 'string' ? redactInlineSecrets(value) : value
 }
 
+function redactPartialJsonSecrets(text: string): string {
+  return text.replace(JSON_STRING_PAIR_RE, (full, prefix: string, key: string, _val: string, closing: string) => {
+    if (!isSensitiveKey(key)) return full
+    return `${prefix}[REDACTED]${closing}`
+  })
+}
+
+export function truncateUtf8Bytes(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return { text, truncated: false }
+  let bytes = 0
+  let endIndex = 0
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch, 'utf8')
+    if (bytes + chBytes > maxBytes) break
+    bytes += chBytes
+    endIndex += ch.length
+  }
+  return { text: text.slice(0, endIndex), truncated: true }
+}
+
 export function sanitizeBody(
   body: Buffer | null | undefined,
   contentType: string | undefined,
-  maxBodyBytes = 4096
+  maxBodyBytes = 4096,
+  actualByteLength?: number
 ): BoundedHttpBody {
-  if (!body || body.byteLength === 0) {
+  const byteLength = actualByteLength ?? body?.byteLength ?? 0
+  if (!body || byteLength === 0) {
     return { preview: '', byteLength: 0, truncated: false, omittedReason: null }
   }
-  const cleanType = (contentType ?? '').split(';')[0].trim()
+  const cleanType = (contentType ?? '').split(';')[0].trim().toLowerCase()
   const hasNullByte = body.subarray(0, Math.min(body.byteLength, 512)).includes(0)
   if (BINARY_CONTENT_RE.test(cleanType) || hasNullByte) {
-    return { preview: null, byteLength: body.byteLength, truncated: false, omittedReason: 'binary_content_type' }
+    return { preview: null, byteLength, truncated: false, omittedReason: 'binary_content_type' }
   }
   const sliceWindow = Math.min(body.byteLength, maxBodyBytes * 2)
   let text = body.subarray(0, sliceWindow).toString('utf8')
   const trimmed = text.trim()
-  if (body.byteLength <= maxBodyBytes * 2 && ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']')))) {
+  const isCompleteJson = byteLength <= maxBodyBytes * 2 &&
+    ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']')))
+
+  if (isCompleteJson) {
     try {
       text = JSON.stringify(redactJsonValue(JSON.parse(trimmed)))
     } catch {
       text = redactInlineSecrets(text)
     }
+  } else if (cleanType === 'application/x-www-form-urlencoded') {
+    text = redactKeyValuePairs(redactInlineSecrets(text))
   } else {
     text = redactInlineSecrets(text)
   }
-  text = text.replace(PARTIAL_JSON_SECRET_RE, '$1"[REDACTED]"').replace(FORM_SECRET_RE, '$1[REDACTED]')
-  const encoded = Buffer.from(text, 'utf8')
-  const truncated = body.byteLength > maxBodyBytes || encoded.byteLength > maxBodyBytes
-  const preview = encoded.byteLength > maxBodyBytes ? encoded.subarray(0, maxBodyBytes).toString('utf8') : text
-  return { preview, byteLength: body.byteLength, truncated, omittedReason: null }
+
+  text = redactKeyValuePairs(redactPartialJsonSecrets(text))
+  const cut = truncateUtf8Bytes(text, maxBodyBytes)
+  return {
+    preview: cut.text,
+    byteLength,
+    truncated: byteLength > maxBodyBytes || cut.truncated,
+    omittedReason: null
+  }
 }

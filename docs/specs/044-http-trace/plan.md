@@ -35,13 +35,14 @@
 | 1. Tool registration & parity | `tool_definitions_parity.test.ts` + `http-trace.test.ts` | **Pass** |
 | 2. Pre-persistence redaction & bounds | `test/unit/observe/http-trace.test.ts` | **Pass** |
 | 3. Isolation & conflict guards | `test/unit/observe/http-trace.test.ts` | **Pass** |
-| 4. Live Android & iOS Simulator MCP flow | `http-trace.smoke.ts` (`android` instrumentation + `ios` proxy via MCP stdio) | **Pass** |
+| 4. Live Android & iOS Simulator MCP flow | `http-trace.smoke.ts` (`android` instrumentation + `ios` proxy via MCP stdio; Android `proxy` & iOS `instrumentation` verified via Spec 043 feasibility runner, unrun in `http-trace.smoke.ts`) | **Partial** |
 | 5. Docs, plugin sync, and `npm run verify` | `npm run sync:agent-plugin` + `npm run check:agent-plugin` + `npm run verify` | **Pass** |
 
 ## Verification results — 2026-12-19
 
-- `npx tsx test/unit/observe/http-trace.test.ts`: **PASS** (contracts, redaction, bounds, filtering, conflict guards, manager lifecycle, offline `duplexPair()` TLS MITM, MCP handler dispatch).
-- `npx tsx test/unit/quality/agent-plugin-export.test.ts` & `npx tsx test/unit/server/tool_definitions_parity.test.ts`: **PASS** (54 tools).
+- `npx tsx test/unit/observe/http-trace.test.ts`: **PASS** (contracts, redaction, bounds, filtering, conflict guards, concurrency reservation, cleanup retries, PID scoping, `actionRef` resolution, IPv6/prototype-key proxy guards, offline `createCompatibleDuplexPair()` TLS MITM, MCP handler dispatch).
+- `npx tsx test/unit/quality/agent-plugin-export.test.ts` & `npx tsx test/unit/server/tool_definitions_parity.test.ts`: **PASS** (57 tools).
 - `MCP_HTTP_TRACE_ANDROID_DEVICE=emulator-5554 MCP_HTTP_TRACE_IOS_DEVICE=F9243BAF-62A8-4990-8A99-17F527F56FDA npx tsx test/device/automated/observe/http-trace.smoke.ts`: **PASS**
-  - `Android HTTP trace smoke (instrumentation via MCP): PASS`
-  - `iOS Simulator HTTP trace smoke (proxy via MCP): PASS` (using `127.0.0.1.nip.io` so CFNetwork routes through `connectionProxyDictionary`, with `NODE_EXTRA_CA_CERTS` trusting the test origin CA; `scutil --proxy` untouched; `ca_destroyed: true`).
+  - `Android HTTP trace smoke (instrumentation via MCP): PASS` (including `stop_http_trace` cleanup assertions)
+  - `iOS Simulator HTTP trace smoke (proxy via MCP): PASS` (using `127.0.0.1.nip.io` so CFNetwork routes through `connectionProxyDictionary`, with `NODE_EXTRA_CA_CERTS` trusting the test origin CA; `scutil --proxy` untouched; `ca_destroyed: true`)
+  - Unrun in `http-trace.smoke.ts`: live MCP `start_http_trace` Android `proxy` mode and iOS `instrumentation` mode (their underlying platform flows were verified in Spec 043 `http-inspection.feasibility.test.ts`).

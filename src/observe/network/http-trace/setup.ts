@@ -27,8 +27,11 @@ if let raw = ProcessInfo.processInfo.environment["MCP_HTTP_PROXY"] {
 }
 #endif`
 
-const INSTRUMENTATION_SNIPPET = `// Emit one JSON line per HTTP call in debug builds (no proxy or CA required):
-// MCP_HTTP_INSTRUMENTATION {"method":"POST","url":"https://...","statusCode":201,"startedAtMs":0,"completedAtMs":50,"appId":"<bundleId>","pid":1234}`
+const ANDROID_INSTRUMENTATION_SNIPPET = `// Android debug build (tag MUST be "MCPHttp" at INFO level; omit or redact secrets BEFORE logging):
+Log.i("MCPHttp", "MCP_HTTP_INSTRUMENTATION " + jsonPayload)`
+
+const IOS_INSTRUMENTATION_SNIPPET = `// iOS Simulator debug build (include appId in subsystem or JSON payload; omit or redact secrets BEFORE logging):
+NSLog(@"MCP_HTTP_INSTRUMENTATION %@", jsonPayload)`
 
 export function buildSetupGuidance(
   platform: HttpTracePlatform,
@@ -38,28 +41,35 @@ export function buildSetupGuidance(
 ): HttpTraceSetupGuidance {
   if (mode === 'instrumentation') {
     return {
-      summary: 'No proxy or CA required. Emit MCP_HTTP_INSTRUMENTATION JSON lines from debug builds.',
-      required_steps: [
-        'Add a debug-only HTTP interceptor/URLProtocol emitting MCP_HTTP_INSTRUMENTATION <json> lines.',
-        'Launch the target app and exercise the flow, then call get_http_trace and stop_http_trace.'
-      ],
-      snippets: { instrumentation: INSTRUMENTATION_SNIPPET }
+      summary: 'No proxy or CA required. Emit MCP_HTTP_INSTRUMENTATION JSON lines from debug builds (omit/redact secrets before writing to OS logs).',
+      required_steps: platform === 'android'
+        ? [
+            'Log at INFO level under tag "MCPHttp": Log.i("MCPHttp", "MCP_HTTP_INSTRUMENTATION " + json) with matching "appId".',
+            'Omit or redact credentials before logging because Android logcat stores lines before the MCP server reads them.'
+          ]
+        : [
+            'Emit NSLog/os_log lines containing "MCP_HTTP_INSTRUMENTATION " and the target appId in subsystem or JSON payload.',
+            'Omit or redact credentials before logging because iOS Unified Logging stores lines before the MCP server reads them.'
+          ],
+      snippets: platform === 'android'
+        ? { android_instrumentation: ANDROID_INSTRUMENTATION_SNIPPET }
+        : { ios_instrumentation: IOS_INSTRUMENTATION_SNIPPET }
     }
   }
   if (platform === 'android') {
     return {
-      summary: 'Android global http_proxy and adb reverse are active. Release builds ignore debug-overrides.',
+      summary: 'Android global http_proxy and adb reverse are active. Each proxy trace mints a fresh 15-minute ephemeral CA; release builds ignore debug-overrides.',
       required_steps: [
         caCertPath
-          ? `Copy ${caCertPath} to src/debug/res/raw/mcp_debug_ca.pem (or trust user CAs in debug-overrides and install once in Settings).`
-          : 'Configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca or user CAs.',
-        'Rebuild/install the debug APK, exercise the flow, then call get_http_trace and stop_http_trace.'
+          ? `Copy this session's CA (${caCertPath}) to src/debug/res/raw/mcp_debug_ca.pem and rebuild the debug APK, or install this session's CA in Android Settings for <certificates src="user"/>.`
+          : 'Configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca (or user CAs) for each new trace session CA.',
+        'Exercise the flow, call get_http_trace, and finish with stop_http_trace (check cleanup.warnings if ADB disconnects).'
       ],
       snippets: { android_network_security_config: ANDROID_NSC_SNIPPET }
     }
   }
   return {
-    summary: `iOS Simulator keychain trusts the ephemeral CA. macOS system proxy is untouched; pass SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:${proxyPort ?? '<port>'} at app launch.`,
+    summary: `iOS Simulator keychain trusts this session's 15-minute ephemeral CA. macOS system proxy is untouched; pass SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:${proxyPort ?? '<port>'} at app launch.`,
     required_steps: [
       'Ensure debug builds read MCP_HTTP_PROXY into URLSessionConfiguration.connectionProxyDictionary.',
       'Launch the app with SIMCTL_CHILD_MCP_HTTP_PROXY set, exercise the flow, then call get_http_trace and stop_http_trace.'
@@ -72,6 +82,7 @@ export function buildTraceLimitations(platform: HttpTracePlatform, mode: HttpTra
   if (mode === 'instrumentation') {
     return [
       'Captures only requests emitted by the instrumented HTTP client.',
+      'OS logs receive instrumentation lines before server-side redaction; omit or redact secrets in app code before logging.',
       'Uninstrumented third-party native SDK calls are unobserved.'
     ]
   }

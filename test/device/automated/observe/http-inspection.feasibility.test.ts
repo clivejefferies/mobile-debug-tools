@@ -77,8 +77,8 @@ async function createMcpHelper(): Promise<McpHelper> {
   })
   await client.connect(transport)
 
-  async function callJson(name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    const response = await client.callTool({ name, arguments: args }, undefined, { timeout: 90_000 }) as {
+  async function callJson(name: string, args: Record<string, unknown> = {}, timeoutMs = 90_000): Promise<Record<string, unknown>> {
+    const response = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs }) as {
       content?: Array<{ type: string; text?: string }>
     }
     const textBlock = response.content?.find((item) => item.type === 'text' && typeof item.text === 'string')
@@ -95,7 +95,10 @@ async function createMcpHelper(): Promise<McpHelper> {
     const deadline = Date.now() + timeoutMs
     let lastStrings: string[] = []
     while (Date.now() < deadline) {
-      const tree = await callJson('get_ui_tree', { platform, deviceId })
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      const tree = await callJson('get_ui_tree', { platform, deviceId }, Math.max(1_000, remaining))
+      if (Date.now() > deadline) break
       lastStrings = collectUiStrings(tree)
       const matched = lastStrings.find((s) =>
         expectedSubstring === 'HTTP Inspection Fixture'
@@ -103,7 +106,8 @@ async function createMcpHelper(): Promise<McpHelper> {
           : (s.startsWith('STATUS HTTP ') || s.startsWith('STATUS ERROR ')) && s.includes(expectedSubstring)
       )
       if (matched) return matched
-      await sleep(450)
+      const sleepMs = Math.min(450, Math.max(0, deadline - Date.now()))
+      if (sleepMs > 0) await sleep(sleepMs)
     }
     throw new Error(`Timed out waiting for UI text "${expectedSubstring}" on ${platform}:${deviceId}. Last seen: ${lastStrings.filter((s) => s.startsWith('STATUS ') || s.startsWith('DETAIL ')).join(' | ')}`)
   }
@@ -187,7 +191,7 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
   }
 
   try {
-    runCmd(adb, ['-s', deviceId, 'reverse', `tcp:${proxy.port}`, `tcp:${proxy.port}`])
+    runCmd(adb, ['-s', deviceId, 'reverse', '--no-rebind', `tcp:${proxy.port}`, `tcp:${proxy.port}`])
     reverseAdded = true
     runCmd(adb, ['-s', deviceId, 'shell', 'settings', 'put', 'global', 'http_proxy', `127.0.0.1:${proxy.port}`])
     proxyModified = true
@@ -209,7 +213,6 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
 
     // A3: Debug APK with <certificates src="@raw/mcp_debug_ca"/> succeeds zero-prompt via MCP tap_element + action association
     const rawCaApkSha = installVariant('debug_raw_ca')
-    runCmd(adb, ['-s', deviceId, 'logcat', '-c'])
     startFixture({ url: targetUrl, mode: 'standard_https', runTag: 'a3_tap', waitForTap: true })
     await mcp.waitForStatusPrefix('android', deviceId, 'HTTP Inspection Fixture')
 
@@ -265,7 +268,7 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
     runCmd(adb, ['-s', deviceId, 'reverse', '--remove', `tcp:${proxy.port}`])
     reverseAdded = false
     await sleep(450)
-    runCmd(adb, ['-s', deviceId, 'logcat', '-c'])
+    const instrStartedAtMs = Date.now()
 
     startFixture({ url: targetUrl, mode: 'standard_https', instrument: true, runTag: 'a4_instr_std' })
     await mcp.waitForStatusPrefix('android', deviceId, 'STATUS HTTP 201 a4_instr_std')
@@ -289,6 +292,8 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
     })
     const rawLogcat = runCmd(adb, ['-s', deviceId, 'logcat', '-d', '-s', 'MCPHttp:I'])
     for (const line of rawLogcat.split(/\r?\n/)) {
+      const tsMatch = line.match(/"completedAtMs"\s*:\s*(\d+)/)
+      if (tsMatch && Number(tsMatch[1]) < instrStartedAtMs) continue
       parseDebugInstrumentationLine(line, instrSession)
     }
 
@@ -389,7 +394,7 @@ async function runIosFeasibility(deviceId: string, mcp: McpHelper, origin: Contr
     upstreamCaPem: origin.ca.certPem
   })
 
-  const built = buildHttpInspectionFixture({ platform: 'ios' })
+  let built: { artifact: string; directory: string } | null = null
   const instrDir = mkdtempSync(path.join(tmpdir(), 'mcp-ios-instr-'))
   const instrFile = path.join(instrDir, 'events.jsonl')
   let appInstalled = false
@@ -409,6 +414,7 @@ async function runIosFeasibility(deviceId: string, mcp: McpHelper, origin: Contr
   }
 
   try {
+    built = buildHttpInspectionFixture({ platform: 'ios' })
     const binarySha = sha256File(path.join(built.artifact, 'HttpInspection'))
     runCmd('xcrun', ['simctl', 'install', deviceId, built.artifact])
     appInstalled = true
@@ -608,11 +614,8 @@ async function runIosFeasibility(deviceId: string, mcp: McpHelper, origin: Contr
       tryCmd('xcrun', ['simctl', 'terminate', deviceId, httpInspectionAppId])
       tryCmd('xcrun', ['simctl', 'uninstall', deviceId, httpInspectionAppId])
     }
-    if (process.env.MCP_HTTP_IOS_RESET_KEYCHAIN === '1') {
-      tryCmd('xcrun', ['simctl', 'keychain', deviceId, 'reset'])
-    }
     await proxy.close()
-    rmSync(built.directory, { recursive: true, force: true })
+    if (built) rmSync(built.directory, { recursive: true, force: true })
     rmSync(instrDir, { recursive: true, force: true })
 
     const postContainer = tryCmd('xcrun', ['simctl', 'get_app_container', deviceId, httpInspectionAppId])
@@ -652,47 +655,50 @@ async function main() {
   }
 
   const origin = await startControlledHttpsOrigin()
-  const mcp = await createMcpHelper()
   try {
-    const serverSha256 = sha256File(path.resolve('dist/server.js'))
-    const androidFixtureSha256 = sha256File(path.resolve('test/fixtures/http-inspection-app/MainActivity.java'))
-    const iosFixtureSha256 = sha256File(path.resolve('test/fixtures/http-inspection-app/main.m'))
+    const mcp = await createMcpHelper()
+    try {
+      const serverSha256 = sha256File(path.resolve('dist/server.js'))
+      const androidFixtureSha256 = sha256File(path.resolve('test/fixtures/http-inspection-app/MainActivity.java'))
+      const iosFixtureSha256 = sha256File(path.resolve('test/fixtures/http-inspection-app/main.m'))
 
-    const results: Record<string, unknown> = {
-      assessedAtIso: new Date().toISOString(),
-      nodeVersion: process.version,
-      fingerprints: {
-        distServerJsSha256: serverSha256,
-        androidFixtureJavaSha256: androidFixtureSha256,
-        iosFixtureObjcSha256: iosFixtureSha256
-      },
-      androidEmulator: androidDevice
-        ? await runAndroidFeasibility(androidDevice, mcp, origin)
-        : { status: 'UNRUN', reason: 'MCP_HTTP_ANDROID_DEVICE not set' },
-      iosSimulator: iosDevice
-        ? await runIosFeasibility(iosDevice, mcp, origin)
-        : { status: 'UNRUN', reason: 'MCP_HTTP_IOS_DEVICE not set' },
-      androidPhysicalReadonly: androidPhysicalReadonly
-        ? runAndroidPhysicalReadonly(androidPhysicalReadonly)
-        : { status: 'UNRUN', reason: 'MCP_HTTP_ANDROID_PHYSICAL_READONLY not set' },
-      iosPhysical: {
-        status: 'UNRUN',
-        reason: 'No physical iOS device attached; simctl keychain and SIMCTL_CHILD_* apply only to iOS Simulator'
-      },
-      originServerTotalHits: origin.getHitCounts()
-    }
+      const results: Record<string, unknown> = {
+        assessedAtIso: new Date().toISOString(),
+        nodeVersion: process.version,
+        fingerprints: {
+          distServerJsSha256: serverSha256,
+          androidFixtureJavaSha256: androidFixtureSha256,
+          iosFixtureObjcSha256: iosFixtureSha256
+        },
+        androidEmulator: androidDevice
+          ? await runAndroidFeasibility(androidDevice, mcp, origin)
+          : { status: 'UNRUN', reason: 'MCP_HTTP_ANDROID_DEVICE not set' },
+        iosSimulator: iosDevice
+          ? await runIosFeasibility(iosDevice, mcp, origin)
+          : { status: 'UNRUN', reason: 'MCP_HTTP_IOS_DEVICE not set' },
+        androidPhysicalReadonly: androidPhysicalReadonly
+          ? runAndroidPhysicalReadonly(androidPhysicalReadonly)
+          : { status: 'UNRUN', reason: 'MCP_HTTP_ANDROID_PHYSICAL_READONLY not set' },
+        iosPhysical: {
+          status: 'UNRUN',
+          reason: 'No physical iOS device attached; simctl keychain and SIMCTL_CHILD_* apply only to iOS Simulator'
+        },
+        originServerTotalHits: origin.getHitCounts()
+      }
 
-    if (evidenceOutPath) {
-      writeFileSync(evidenceOutPath, `${JSON.stringify(results, null, 2)}\n`)
+      if (evidenceOutPath) {
+        writeFileSync(evidenceOutPath, `${JSON.stringify(results, null, 2)}\n`)
+      }
+      console.log(JSON.stringify({
+        status: 'PASS',
+        androidEmulator: (results.androidEmulator as { status: string }).status,
+        iosSimulator: (results.iosSimulator as { status: string }).status,
+        androidPhysicalReadonly: (results.androidPhysicalReadonly as { status: string }).status
+      }))
+    } finally {
+      await mcp.client.close()
     }
-    console.log(JSON.stringify({
-      status: 'PASS',
-      androidEmulator: (results.androidEmulator as { status: string }).status,
-      iosSimulator: (results.iosSimulator as { status: string }).status,
-      androidPhysicalReadonly: (results.androidPhysicalReadonly as { status: string }).status
-    }))
   } finally {
-    await mcp.client.close()
     await origin.close()
   }
 }

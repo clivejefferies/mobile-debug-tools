@@ -150,6 +150,11 @@ static NSString *ComputeLeafSpkiSha256(SecTrustRef trust) {
     self.statusLabel.text = @"STATUS missing_url";
     return;
   }
+  if ([mode isEqualToString:@"pinned_https"] && pinSpki.length == 0) {
+    self.statusLabel.text = [NSString stringWithFormat:@"STATUS ERROR MISSING_PIN_SPKI %@", runTag];
+    self.detailLabel.text = @"DETAIL pinned_https requires non-empty MCP_PIN_SPKI";
+    return;
+  }
 
   self.modeLabel.text = [NSString stringWithFormat:@"MODE %@ %@", mode, runTag];
   self.statusLabel.text = [NSString stringWithFormat:@"STATUS running %@", runTag];
@@ -225,6 +230,14 @@ static NSString *ComputeLeafSpkiSha256(SecTrustRef trust) {
     }
 
     if (instrument && ![mode isEqualToString:@"direct_bypass"]) {
+      id resHeadersObj = [NSNull null];
+      if (httpRes && httpRes.allHeaderFields.count > 0) {
+        NSMutableDictionary *cleanResHeaders = [NSMutableDictionary new];
+        for (id key in httpRes.allHeaderFields) {
+          cleanResHeaders[[NSString stringWithFormat:@"%@", key]] = [NSString stringWithFormat:@"%@", httpRes.allHeaderFields[key]];
+        }
+        resHeadersObj = cleanResHeaders;
+      }
       NSDictionary *evt = @{
         @"method": @"POST",
         @"url": urlStr,
@@ -240,9 +253,7 @@ static NSString *ComputeLeafSpkiSha256(SecTrustRef trust) {
           @"Authorization": @"Bearer ios-header-secret-222",
           @"Cookie": @"sid=ios-cookie-secret-333"
         },
-        @"responseHeaders": @{
-          @"Content-Type": @"application/json; charset=utf-8"
-        },
+        @"responseHeaders": resHeadersObj,
         @"requestBody": reqBody,
         @"responseBody": respBody ?: [NSNull null]
       };
