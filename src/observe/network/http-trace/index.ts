@@ -4,7 +4,13 @@ import { createDefaultHttpTraceDeps, HttpTraceManager } from './manager.js'
 export { createDefaultHttpTraceDeps, HttpTraceManager } from './manager.js'
 export type { HttpTraceManagerDeps, StartHttpTraceResult } from './manager.js'
 export { HttpTraceSession, parseInstrumentationLine } from './session.js'
-export { createEphemeralCa, computeSpkiSha256Base64, isOpensslAvailable } from './ca.js'
+export {
+  createEphemeralCa,
+  createOrLoadPersistentCa,
+  computeSpkiSha256Base64,
+  isOpensslAvailable,
+  resolvePersistentCaDir
+} from './ca.js'
 export { startEmbeddedHttpProxy } from './proxy.js'
 export { redactHeaders, redactInlineSecrets, redactUrl, sanitizeBody } from './redact.js'
 export { buildSetupGuidance, buildTraceLimitations } from './setup.js'

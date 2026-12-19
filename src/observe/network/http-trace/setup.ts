@@ -1,4 +1,5 @@
 import type {
+  HttpTraceCaMode,
   HttpTraceMode,
   HttpTracePlatform,
   HttpTraceSetupGuidance
@@ -37,7 +38,8 @@ export function buildSetupGuidance(
   platform: HttpTracePlatform,
   mode: HttpTraceMode,
   caCertPath?: string | null,
-  proxyPort?: number | null
+  proxyPort?: number | null,
+  caMode?: HttpTraceCaMode
 ): HttpTraceSetupGuidance {
   if (mode === 'instrumentation') {
     return {
@@ -56,20 +58,37 @@ export function buildSetupGuidance(
         : { ios_instrumentation: IOS_INSTRUMENTATION_SNIPPET }
     }
   }
+  const effectiveCaMode: HttpTraceCaMode = caMode ?? (platform === 'android' ? 'persistent' : 'ephemeral')
   if (platform === 'android') {
+    if (effectiveCaMode === 'persistent') {
+      return {
+        summary: 'Android global http_proxy and adb reverse are active using the reusable local dev CA (preserved across sessions; pass rotateCa: true to regenerate, then re-copy/reinstall the new root CA). Release builds ignore debug-overrides.',
+        required_steps: [
+          caCertPath
+            ? `Once per root CA: copy ${caCertPath} to src/debug/res/raw/mcp_debug_ca.pem with <debug-overrides> in network_security_config.xml and rebuild the debug APK (or install the CA in Android Settings for <certificates src="user"/>). Repeat after rotateCa: true or automatic root replacement.`
+            : 'Once per root CA: configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca (or user CAs) using the reusable local dev CA; repeat after root rotation or replacement.',
+          'If the target app was already running before start_http_trace, restart it (e.g. restart_app) so existing HTTP connection pools pick up the new http_proxy.',
+          'Exercise the flow, call get_http_trace, and finish with stop_http_trace (check cleanup.warnings if ADB disconnects).'
+        ],
+        snippets: { android_network_security_config: ANDROID_NSC_SNIPPET }
+      }
+    }
     return {
-      summary: 'Android global http_proxy and adb reverse are active. Each proxy trace mints a fresh 15-minute ephemeral CA; release builds ignore debug-overrides.',
+      summary: 'Android global http_proxy and adb reverse are active. This session uses a 15-minute ephemeral CA shredded on stop_http_trace; release builds ignore debug-overrides.',
       required_steps: [
         caCertPath
           ? `Copy this session's CA (${caCertPath}) to src/debug/res/raw/mcp_debug_ca.pem and rebuild the debug APK, or install this session's CA in Android Settings for <certificates src="user"/>.`
           : 'Configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca (or user CAs) for each new trace session CA.',
+        'If the target app was already running before start_http_trace, restart it (e.g. restart_app) so existing HTTP connection pools pick up the new http_proxy.',
         'Exercise the flow, call get_http_trace, and finish with stop_http_trace (check cleanup.warnings if ADB disconnects).'
       ],
       snippets: { android_network_security_config: ANDROID_NSC_SNIPPET }
     }
   }
   return {
-    summary: `iOS Simulator keychain trusts this session's 15-minute ephemeral CA. macOS system proxy is untouched; pass SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:${proxyPort ?? '<port>'} at app launch.`,
+    summary: effectiveCaMode === 'persistent'
+      ? `iOS Simulator keychain trusts the reusable local dev CA. macOS system proxy is untouched; pass SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:${proxyPort ?? '<port>'} at app launch.`
+      : `iOS Simulator keychain trusts this session's 15-minute ephemeral CA. macOS system proxy is untouched; pass SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:${proxyPort ?? '<port>'} at app launch.`,
     required_steps: [
       'Ensure debug builds read MCP_HTTP_PROXY into URLSessionConfiguration.connectionProxyDictionary.',
       'Launch the app with SIMCTL_CHILD_MCP_HTTP_PROXY set, exercise the flow, then call get_http_trace and stop_http_trace.'
@@ -78,7 +97,11 @@ export function buildSetupGuidance(
   }
 }
 
-export function buildTraceLimitations(platform: HttpTracePlatform, mode: HttpTraceMode): string[] {
+export function buildTraceLimitations(
+  platform: HttpTracePlatform,
+  mode: HttpTraceMode,
+  caMode?: HttpTraceCaMode
+): string[] {
   if (mode === 'instrumentation') {
     return [
       'Captures only requests emitted by the instrumented HTTP client.',
@@ -86,16 +109,22 @@ export function buildTraceLimitations(platform: HttpTracePlatform, mode: HttpTra
       'Uninstrumented third-party native SDK calls are unobserved.'
     ]
   }
+  const effectiveCaMode: HttpTraceCaMode = caMode ?? (platform === 'android' ? 'persistent' : 'ephemeral')
   if (platform === 'android') {
     return [
       'Device-wide proxy attribution is unattributed (appId/pid are null).',
-      'Android libcore bypasses http_proxy for localhost/127.* and Proxy.NO_PROXY requests.',
-      'Certificate-pinned and release (debuggable=false) builds fail closed under proxy MITM.'
+      'Android libcore bypasses http_proxy for localhost/127.* and Proxy.NO_PROXY requests; apps already running before start_http_trace must be restarted to pick up http_proxy.',
+      'Certificate-pinned and release (debuggable=false) builds fail closed under proxy MITM.',
+      ...(effectiveCaMode === 'persistent'
+        ? ['Persistent local dev CA (~/.mobile-debug-mcp/dev-ca) is preserved across sessions; pass rotateCa: true to shred and regenerate it.']
+        : [])
     ]
   }
   return [
     'macOS host system proxy (networksetup) is intentionally untouched; apps need the #if DEBUG MCP_HTTP_PROXY hook.',
     'Empty connectionProxyDictionary and certificate-pinned requests fail closed or bypass the proxy.',
-    'Ephemeral CA private keys are shredded on stop_http_trace; simctl keychain reset is never run automatically.'
+    effectiveCaMode === 'persistent'
+      ? 'Persistent local dev CA is preserved on stop_http_trace; simctl keychain reset is never run automatically.'
+      : 'Ephemeral CA private keys are shredded on stop_http_trace; simctl keychain reset is never run automatically.'
   ]
 }

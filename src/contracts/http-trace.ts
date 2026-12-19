@@ -1,4 +1,5 @@
 export type HttpTraceMode = 'proxy' | 'instrumentation'
+export type HttpTraceCaMode = 'ephemeral' | 'persistent'
 export type HttpTracePlatform = 'android' | 'ios'
 export type HttpTraceStatus = 'active' | 'stopped' | 'not_found'
 export type HttpStatusClass = '2xx' | '3xx' | '4xx' | '5xx' | 'error'
@@ -26,7 +27,8 @@ export const HTTP_TRACE_DEFAULTS = {
   maxEvents: 200,
   maxBodyBytes: 4096,
   maxHeaders: 32,
-  caValidityMinutes: 15
+  caValidityMinutes: 15,
+  persistentCaValidityDays: 90
 } as const
 
 export const HTTP_TRACE_LIMITS = {
@@ -43,6 +45,8 @@ export const HTTP_TRACE_INSTRUMENTATION_PREFIX = 'MCP_HTTP_INSTRUMENTATION '
 export interface StartHttpTraceInput {
   platform: HttpTracePlatform
   mode: HttpTraceMode
+  caMode: HttpTraceCaMode
+  rotateCa: boolean
   deviceId?: string
   appId?: string
   sessionId?: string
@@ -162,9 +166,20 @@ export function validateStartHttpTraceInput(raw: Record<string, unknown>): Start
   if (mode === 'instrumentation' && !appId) {
     throw new Error('INVALID_ARGUMENT: appId is required when mode is "instrumentation"')
   }
+  const defaultCaMode: HttpTraceCaMode = platform === 'android' ? 'persistent' : 'ephemeral'
+  const caModeRaw = raw.caMode === undefined ? defaultCaMode : raw.caMode
+  if (caModeRaw !== 'ephemeral' && caModeRaw !== 'persistent') {
+    throw new Error('INVALID_ARGUMENT: caMode must be "ephemeral" or "persistent"')
+  }
+  const rotateCa = readOptionalBool(raw.rotateCa, 'rotateCa', false)
+  if (rotateCa && (mode !== 'proxy' || caModeRaw !== 'persistent')) {
+    throw new Error('INVALID_ARGUMENT: rotateCa requires mode="proxy" and caMode="persistent"')
+  }
   return {
     platform,
     mode,
+    caMode: caModeRaw,
+    rotateCa,
     deviceId: readOptionalString(raw.deviceId, 'deviceId'),
     appId,
     sessionId: readOptionalString(raw.sessionId, 'sessionId'),

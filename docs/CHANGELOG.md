@@ -8,6 +8,15 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [0.40.1]
+
+- Update the agent plugin to `0.0.13`, pinned to MCP `0.40.1`.
+
+- Add reusable local dev CA support for Android HTTP proxy tracing (`Spec 045`):
+  - Added optional `caMode` (`"persistent"` | `"ephemeral"`, defaulting to `"persistent"` on Android and `"ephemeral"` on iOS Simulator) and `rotateCa` (`boolean`) inputs to `start_http_trace`, plus `ca.mode`, `ca.reused`, and `ca.key_destroyed_on_stop` response fields (`src/contracts/http-trace.ts`, `src/observe/network/http-trace/`).
+  - Stored persistent 90-day root CA files under `~/.mobile-debug-mcp/dev-ca/` (`0700` dir, `0600` private key; overridable via `MOBILE_DEBUG_MCP_CA_DIR`) while keeping leaf certs short-lived (15 minutes) in isolated per-session temp directories deleted on `stop_http_trace`.
+  - Updated Android proxy `setup_guidance`, `docs/tools/observe.md`, and `agent-plugin/skills/mobile-debug-mcp/SKILL.md` to document one-time persistent CA setup and restarting already-running Android apps after `start_http_trace`.
+
 ## [0.40.0]
 
 - Update the agent plugin to `0.0.12`, pinned to MCP `0.40.0`.

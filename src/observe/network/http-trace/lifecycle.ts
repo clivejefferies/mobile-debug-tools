@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type {
   HttpAttributionMode,
+  HttpTraceCaMode,
   HttpTraceCleanupReport,
   HttpTraceMode,
   HttpTracePlatform,
@@ -18,6 +19,8 @@ export interface TraceRecord {
   deviceId: string
   simulator: boolean
   mode: HttpTraceMode
+  caMode: HttpTraceCaMode
+  rotateCa: boolean
   attribution: HttpAttributionMode
   requestedAppId: string | null
   session: HttpTraceSession
@@ -46,7 +49,7 @@ export interface HttpTraceManagerDeps {
   resolveAndroidAppPidsAsync?(deviceId: string, appId: string, executable?: string): Promise<Set<number> | null>
   hasOpenssl(): boolean
   spawnStream(command: string, args: string[]): ChildProcess
-  startProxy(session: HttpTraceSession): Promise<EmbeddedHttpProxy>
+  startProxy(session: HttpTraceSession, options?: { caMode: HttpTraceCaMode; rotateCa: boolean }): Promise<EmbeddedHttpProxy>
   resolveActionRef?(ref: ActionRef, device: EvidenceDevice): ReturnType<typeof resolveActionWindow>
 }
 
@@ -60,7 +63,14 @@ export interface StartHttpTraceResult {
   attribution?: HttpAttributionMode
   device?: { platform: HttpTracePlatform; id: string }
   proxy?: { host: '127.0.0.1'; port: number; env_var: 'MCP_HTTP_PROXY' } | null
-  ca?: { cert_path: string; spki_sha256_base64: string; valid_until_iso: string; key_destroyed_on_stop: true } | null
+  ca?: {
+    mode: HttpTraceCaMode
+    cert_path: string
+    spki_sha256_base64: string
+    valid_until_iso: string
+    key_destroyed_on_stop: boolean
+    reused: boolean
+  } | null
   cleanup?: HttpTraceCleanupReport
   setup_guidance: HttpTraceSetupGuidance
   limitations?: string[]
@@ -138,13 +148,15 @@ export function buildStartSuccessResult(rec: TraceRecord): StartHttpTraceResult 
     device: { platform: rec.platform, id: rec.deviceId },
     proxy: rec.proxyPort !== null ? { host: '127.0.0.1', port: rec.proxyPort, env_var: 'MCP_HTTP_PROXY' } : null,
     ca: rec.proxy ? {
+      mode: rec.proxy.ca.mode ?? rec.caMode,
       cert_path: rec.proxy.ca.certPath,
       spki_sha256_base64: rec.proxy.ca.spkiSha256Base64,
       valid_until_iso: rec.proxy.ca.validUntilIso,
-      key_destroyed_on_stop: true
+      key_destroyed_on_stop: (rec.proxy.ca.mode ?? rec.caMode) === 'ephemeral',
+      reused: rec.proxy.ca.reused ?? false
     } : null,
-    setup_guidance: buildSetupGuidance(rec.platform, rec.mode, rec.proxy?.ca.certPath, rec.proxyPort),
-    limitations: buildTraceLimitations(rec.platform, rec.mode)
+    setup_guidance: buildSetupGuidance(rec.platform, rec.mode, rec.proxy?.ca.certPath, rec.proxyPort, rec.caMode),
+    limitations: buildTraceLimitations(rec.platform, rec.mode, rec.caMode)
   }
 }
 
@@ -164,7 +176,7 @@ export function buildTraceRecord(
   })
   return {
     traceId, platform: resolved.platform, deviceId: resolved.id, simulator: resolved.simulator,
-    mode: input.mode, attribution, requestedAppId: input.appId ?? null, session,
+    mode: input.mode, caMode: input.caMode, rotateCa: input.rotateCa, attribution, requestedAppId: input.appId ?? null, session,
     status: 'active', streamExited: false, ingesting: true, cleanupIncomplete: false,
     adbCmd: deps.getAdbExecutable(), xcrunCmd: deps.getXcrunExecutable(),
     proxy: null, proxyPort: null, reverseAdded: false, androidProxySet: false,
@@ -183,6 +195,32 @@ async function runAdbCleanup(
   return deps.execAdb(args, deviceId, executable)
 }
 
+async function closeTraceProxy(rec: TraceRecord, warnings: string[]): Promise<boolean> {
+  if (!rec.proxy) {
+    return rec.lastCleanup?.ca_destroyed ?? (rec.mode !== 'proxy' || rec.caMode !== 'persistent')
+  }
+  try {
+    await rec.proxy.close()
+    const caDestroyed = rec.proxy.ca.isDestroyed()
+    const cleanedUp = typeof rec.proxy.ca.isSessionCleanedUp === 'function'
+      ? rec.proxy.ca.isSessionCleanedUp()
+      : caDestroyed
+    if (cleanedUp) {
+      rec.proxy = null
+    } else {
+      warnings.push(
+        rec.proxy.ca.mode === 'persistent'
+          ? 'Session leaf CA working directory could not be removed; retained for cleanup retry'
+          : 'Ephemeral CA directory could not be removed; retained for cleanup retry'
+      )
+    }
+    return caDestroyed
+  } catch (err) {
+    warnings.push(`Failed to close proxy: ${err instanceof Error ? err.message : String(err)}`)
+    return false
+  }
+}
+
 export async function cleanupTraceRecord(
   rec: TraceRecord,
   deps: HttpTraceManagerDeps,
@@ -192,7 +230,6 @@ export async function cleanupTraceRecord(
   const warnings: string[] = []
   let proxyRestored = rec.platform !== 'android' || !rec.androidProxySet
   let reverseRemoved = !rec.reverseAdded
-  let caDestroyed = !rec.proxy
   let streamStopped = !rec.streamProcess
 
   if (rec.androidProxySet) {
@@ -217,19 +254,7 @@ export async function cleanupTraceRecord(
       warnings.push(`Failed to remove adb reverse port ${rec.proxyPort}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  if (rec.proxy) {
-    try {
-      await rec.proxy.close()
-      caDestroyed = rec.proxy.ca.isDestroyed()
-      if (caDestroyed) {
-        rec.proxy = null
-      } else {
-        warnings.push('Ephemeral CA directory could not be removed; retained for cleanup retry')
-      }
-    } catch (err) {
-      warnings.push(`Failed to close proxy: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
+  const caDestroyed = await closeTraceProxy(rec, warnings)
   if (rec.streamProcess) {
     const exited = await terminateChildProcess(rec.streamProcess)
     if (exited) { rec.streamProcess = null; streamStopped = true }

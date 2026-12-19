@@ -3,7 +3,8 @@ import https from 'node:https'
 import net from 'node:net'
 import { Duplex, PassThrough } from 'node:stream'
 import tls from 'node:tls'
-import { createEphemeralCa, type EphemeralCa, type IssuedCert } from './ca.js'
+import type { HttpTraceCaMode } from '../../../contracts/http-trace.js'
+import { createEphemeralCa, createOrLoadPersistentCa, type EphemeralCa, type IssuedCert } from './ca.js'
 import type { HttpTraceSession } from './session.js'
 
 interface TunnelContext {
@@ -21,6 +22,9 @@ export interface EmbeddedHttpProxy {
 
 export interface StartEmbeddedHttpProxyOptions {
   session: HttpTraceSession
+  caMode?: HttpTraceCaMode
+  rotateCa?: boolean
+  caDir?: string
   upstreamCaPem?: string
   hostOverrides?: Record<string, string>
   listenTcp?: boolean
@@ -386,7 +390,13 @@ export async function startEmbeddedHttpProxy(options: StartEmbeddedHttpProxyOpti
     }
   }
   const state: ProxyRuntimeState = { closed: false, activeUpstream: new Set(), hostOverrides }
-  const ca = createEphemeralCa(`MCP Proxy Root CA ${options.session.sessionId}`, options.validityMinutes ?? 15)
+  const ca = options.caMode === 'persistent'
+    ? createOrLoadPersistentCa({
+        caDir: options.caDir,
+        rotate: options.rotateCa,
+        leafValidityMinutes: options.validityMinutes ?? 15
+      })
+    : createEphemeralCa(`MCP Proxy Root CA ${options.session.sessionId}`, options.validityMinutes ?? 15)
   const sockets = new Set<net.Socket>()
   const tunnelContexts = new WeakMap<net.Socket, TunnelContext>()
 
