@@ -80,6 +80,19 @@ export function validateActionRef(value: unknown): ActionRef | undefined {
   return { sessionId: ref.sessionId, actionId: ref.actionId }
 }
 export function evidenceSessionId() { return sessionId }
+
+export function resolveActionWindow(ref: ActionRef, device: EvidenceDevice):
+  | { status: 'explicit'; sessionId: string; actionId: string; startedAtMs: number | null; endedAtMs: number | null }
+  | { status: 'unavailable'; reason: 'SESSION_MISMATCH' | 'ACTION_UNAVAILABLE' | 'DEVICE_MISMATCH' } {
+  prune()
+  if (ref.sessionId !== sessionId) return { status: 'unavailable', reason: 'SESSION_MISMATCH' }
+  const record = active.get(ref.actionId) ?? history.get(ref.actionId) ?? null
+  if (!record) return { status: 'unavailable', reason: 'ACTION_UNAVAILABLE' }
+  if (!sameDevice(device, record.device)) return { status: 'unavailable', reason: 'DEVICE_MISMATCH' }
+  const startedAtMs = record.dispatchStart?.wall ?? null
+  const endedAtMs = record.verification?.wall ?? record.dispatchEnd?.wall ?? Date.now()
+  return { status: 'explicit', sessionId: ref.sessionId, actionId: ref.actionId, startedAtMs, endedAtMs }
+}
 export function currentEvidenceCorrelationId() { return context.getStore()?.correlationId }
 export function bindSystemTrace(traceId: string) {
   const current = context.getStore()

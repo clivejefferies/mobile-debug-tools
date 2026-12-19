@@ -1,0 +1,277 @@
+{
+  "assessedAtIso": "2026-12-18T23:14:15.745Z",
+  "nodeVersion": "v23.11.0",
+  "fingerprints": {
+    "distServerJsSha256": "fd9d570d8faa6af316f0e6421779baab4081cf7ed02f2e7ad554132ff0aeff82",
+    "androidFixtureJavaSha256": "684eb42755a02868c25e236837ef68239441be34dd9a0072e8577006e7a27eb7",
+    "iosFixtureObjcSha256": "a7dffc581e493ab94d3750766b91ba892f65dca27d159235f3aeaff23f942ca7"
+  },
+  "androidEmulator": {
+    "status": "PASS",
+    "deviceId": "emulator-5554",
+    "model": "sdk_gphone16k_arm64",
+    "buildType": "user",
+    "sdkInt": 37,
+    "releaseVer": "17",
+    "apkFingerprints": {
+      "releaseLike": "36b5602b7dc55dad1448dc79eca291fa0298e06cdfb2c0d75425ecadeeb835ce",
+      "debugUserCa": "f658736046f71f2d294dc970d80b039e96ec803b57b13c0250aae5ee371e9f34",
+      "debugRawCa": "2d081e4913413203f75c3305f079a2223b7a9f95bc5b7847f11166b9360aa966"
+    },
+    "outcomes": {
+      "releaseLikeMitm": "STATUS ERROR SSLHandshakeException a1_release",
+      "debugUserCaUnprovisionedMitm": "STATUS ERROR SSLHandshakeException a2_userca",
+      "debugRawCaMitm": "STATUS HTTP 201 a3_tap",
+      "pinnedUnderMitm": "STATUS ERROR SSLPeerUnverifiedException a3_pinned",
+      "directBypassUnderMitm": "STATUS HTTP 201 a3_bypass",
+      "instrumentationWithPinning": "STATUS HTTP 201 a4_instr_pin"
+    },
+    "baselineGetNetworkActivityCountOnUnloggedHttps": 8,
+    "proxyCapturedPostEvent": {
+      "id": "android-proxy-feasibility-evt-5",
+      "sessionId": "android-proxy-feasibility",
+      "platform": "android",
+      "deviceId": "emulator-5554",
+      "attribution": "device_proxy_unattributed",
+      "appId": null,
+      "pid": null,
+      "method": "POST",
+      "url": "https://10.0.2.2:62839/api/v1/orders?token=[REDACTED]&orderId=42",
+      "statusCode": 201,
+      "status": "success",
+      "networkError": null,
+      "errorDetail": null,
+      "startedAtMs": 1797635681715,
+      "completedAtMs": 1797635681775,
+      "durationMs": 60,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "authorization": "[REDACTED]",
+        "cookie": "[REDACTED]",
+        "x-fixture-mode": "standard_https",
+        "content-length": "60",
+        "user-agent": "Dalvik/2.1.0 (Linux; U; Android 17; sdk_gphone16k_arm64 Build/CP41.260831.015)",
+        "host": "10.0.2.2:62839",
+        "connection": "Keep-Alive",
+        "accept-encoding": "gzip"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "set-cookie": "[REDACTED]",
+        "x-fixture-origin": "controlled-https",
+        "date": "Fri, 18 Dec 2026 23:14:41 GMT",
+        "connection": "keep-alive",
+        "keep-alive": "timeout=5",
+        "transfer-encoding": "chunked"
+      },
+      "headersTruncated": false,
+      "requestBody": {
+        "preview": "{\"item\":\"widget\",\"apiKey\":\"[REDACTED]\",\"qty\":2}",
+        "byteLength": 60,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "responseBody": {
+        "preview": "{\"orderId\":42,\"access_token\":\"[REDACTED]\",\"status\":\"confirmed\",\"receivedBytes\":60}",
+        "byteLength": 102,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "actionAssociation": {
+        "sessionId": "e558096b-00a7-46a2-b287-2e81fd2dfe57",
+        "actionId": "375c9c15-6d26-4fb8-92c6-16b3c90de5d2",
+        "association": "during_action_window",
+        "event_time_comparable": false,
+        "causality_note": "Temporal association does not prove causal ownership."
+      }
+    },
+    "proxyFailedHandshakesCount": 4,
+    "instrumentationCapturedCount": 2,
+    "sampleInstrumentationEvent": {
+      "id": "android-instrumentation-feasibility-evt-1",
+      "sessionId": "android-instrumentation-feasibility",
+      "platform": "android",
+      "deviceId": "emulator-5554",
+      "attribution": "app_instrumentation",
+      "appId": "tools.mobiledebug.httpinspectionfixture",
+      "pid": 8503,
+      "method": "POST",
+      "url": "https://10.0.2.2:62839/api/v1/orders?token=[REDACTED]&orderId=42",
+      "statusCode": 201,
+      "status": "success",
+      "networkError": null,
+      "errorDetail": null,
+      "startedAtMs": 1797635691149,
+      "completedAtMs": 1797635691741,
+      "durationMs": 592,
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "authorization": "[REDACTED]",
+        "cookie": "[REDACTED]"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "headersTruncated": false,
+      "requestBody": {
+        "preview": "{\"item\":\"widget\",\"apiKey\":\"[REDACTED]\",\"qty\":2}",
+        "byteLength": 60,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "responseBody": {
+        "preview": "{\"orderId\":42,\"access_token\":\"[REDACTED]\",\"status\":\"confirmed\",\"receivedBytes\":60}",
+        "byteLength": 102,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "actionAssociation": null
+    }
+  },
+  "iosSimulator": {
+    "status": "PASS",
+    "deviceId": "F9243BAF-62A8-4990-8A99-17F527F56FDA",
+    "simName": "iPhone 17 Pro",
+    "simRuntime": "iOS-26-4",
+    "binarySha256": "623c88031f8b003f8e0925c46ba34177f9fbd8dc249f96888777d6098b113dfd",
+    "ephemeralCaValidity": {
+      "validFromIso": "2026-12-18T23:09:58.130Z",
+      "validUntilIso": "2026-12-18T23:29:58.130Z",
+      "privateKeyDestroyedOnClose": true
+    },
+    "outcomes": {
+      "untrustedCaMitm": "STATUS ERROR NSURLError_-1200 i1_untrusted",
+      "posixEnvOnlyIgnoredByNsUrlSession": "STATUS ERROR NSURLError_-1003 i2_posix",
+      "appScopedProxyMitm": "STATUS HTTP 201 i3_start_app",
+      "pinnedUnderMitm": "STATUS ERROR PIN_MISMATCH i4_pinned",
+      "directBypassUnderMitm": "STATUS HTTP 201 i5_bypass",
+      "instrumentationWithPinning": "STATUS HTTP 201 i6_instr_pin"
+    },
+    "unifiedLoggingObservation": {
+      "nsLogPayloadVisibleInLogShow": true,
+      "containsPrivateRedaction": false
+    },
+    "macOsHostProxyUnchanged": true,
+    "baselineGetNetworkActivityCountOnUnloggedHttps": 5,
+    "proxyCapturedPostEvent": {
+      "id": "ios-proxy-feasibility-evt-2",
+      "sessionId": "ios-proxy-feasibility",
+      "platform": "ios",
+      "deviceId": "F9243BAF-62A8-4990-8A99-17F527F56FDA",
+      "attribution": "app_scoped_proxy",
+      "appId": "tools.mobiledebug.httpinspectionfixture",
+      "pid": null,
+      "method": "POST",
+      "url": "https://origin.mobiledebug.test:62839/api/v1/orders?token=[REDACTED]&orderId=42",
+      "statusCode": 201,
+      "status": "success",
+      "networkError": null,
+      "errorDetail": null,
+      "startedAtMs": 1797635716602,
+      "completedAtMs": 1797635716658,
+      "durationMs": 56,
+      "requestHeaders": {
+        "host": "origin.mobiledebug.test:62839",
+        "accept": "*/*",
+        "content-type": "application/json; charset=utf-8",
+        "accept-encoding": "gzip, deflate, br",
+        "user-agent": "HTTP%20Inspection%20Fixture/1 CFNetwork/3860.500.112 Darwin/27.2.0",
+        "connection": "keep-alive",
+        "cookie": "[REDACTED]",
+        "accept-language": "en-GB,en;q=0.9",
+        "authorization": "[REDACTED]",
+        "content-length": "56",
+        "x-fixture-mode": "standard_https"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "set-cookie": "[REDACTED]",
+        "x-fixture-origin": "controlled-https",
+        "date": "Fri, 18 Dec 2026 23:15:16 GMT",
+        "connection": "keep-alive",
+        "keep-alive": "timeout=5",
+        "transfer-encoding": "chunked"
+      },
+      "headersTruncated": false,
+      "requestBody": {
+        "preview": "{\"item\":\"widget\",\"apiKey\":\"[REDACTED]\",\"qty\":2}",
+        "byteLength": 56,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "responseBody": {
+        "preview": "{\"orderId\":42,\"access_token\":\"[REDACTED]\",\"status\":\"confirmed\",\"receivedBytes\":56}",
+        "byteLength": 102,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "actionAssociation": {
+        "sessionId": "e558096b-00a7-46a2-b287-2e81fd2dfe57",
+        "actionId": "2fd0f185-46c8-4a56-b7da-4078b9c43ff5",
+        "association": "during_action_window",
+        "event_time_comparable": false,
+        "causality_note": "Temporal association does not prove causal ownership."
+      }
+    },
+    "proxyFailedHandshakesCount": 2,
+    "instrumentationCapturedCount": 2,
+    "sampleInstrumentationEvent": {
+      "id": "ios-instrumentation-feasibility-evt-1",
+      "sessionId": "ios-instrumentation-feasibility",
+      "platform": "ios",
+      "deviceId": "F9243BAF-62A8-4990-8A99-17F527F56FDA",
+      "attribution": "app_instrumentation",
+      "appId": "tools.mobiledebug.httpinspectionfixture",
+      "pid": 45669,
+      "method": "POST",
+      "url": "https://127.0.0.1:62839/api/v1/orders?token=[REDACTED]&orderId=42",
+      "statusCode": 201,
+      "status": "success",
+      "networkError": null,
+      "errorDetail": null,
+      "startedAtMs": 1797635740123,
+      "completedAtMs": 1797635740218,
+      "durationMs": 95,
+      "requestHeaders": {
+        "authorization": "[REDACTED]",
+        "content-type": "application/json; charset=utf-8",
+        "cookie": "[REDACTED]"
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "headersTruncated": false,
+      "requestBody": {
+        "preview": "{\"item\":\"widget\",\"apiKey\":\"[REDACTED]\",\"qty\":2}",
+        "byteLength": 56,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "responseBody": {
+        "preview": "{\"orderId\":42,\"access_token\":\"[REDACTED]\",\"status\":\"confirmed\",\"receivedBytes\":56}",
+        "byteLength": 102,
+        "truncated": false,
+        "omittedReason": null
+      },
+      "actionAssociation": null
+    }
+  },
+  "androidPhysicalReadonly": {
+    "status": "PASS_READONLY",
+    "deviceId": "adb-51181FDAP0031Y-gxy7FO._adb-tls-connect._tcp",
+    "model": "Pixel 9 Pro",
+    "buildType": "user",
+    "sdkInt": 37,
+    "releaseVer": "17",
+    "shellIsNonRoot": true,
+    "existingHttpProxy": "null",
+    "mutatedDeviceState": false
+  },
+  "iosPhysical": {
+    "status": "UNRUN",
+    "reason": "No physical iOS device attached; simctl keychain and SIMCTL_CHILD_* apply only to iOS Simulator"
+  },
+  "originServerTotalHits": {
+    "POST /api/v1/orders": 8
+  }
+}

@@ -8,7 +8,19 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
-## [Unreleased]
+## [0.40.0]
+
+- Update the agent plugin to `0.0.12`, pinned to MCP `0.40.0`.
+
+- Add session-scoped HTTPS inspection tools (`start_http_trace`, `get_http_trace`, `stop_http_trace`) (#85, Spec 044):
+  - Added zero-dependency Node `node:http`/`node:tls` `CONNECT` MITM proxy with 15-minute ephemeral OpenSSL CA, plus `MCP_HTTP_INSTRUMENTATION` log ingestion for certificate-pinned apps and physical Android devices (`src/contracts/http-trace.ts`, `src/observe/network/http-trace/`).
+  - Enforced pre-persistence secret redaction, opt-in bounded headers/bodies (4 KB preview cap, binary elision, 200-event ring buffer), `USER_PROXY_ACTIVE` / `DEVICE_PROXY_CONFLICT` / `UNSUPPORTED_PLATFORM` guards, and cleanup on `stop_http_trace` and server shutdown.
+  - Updated `docs/tools/observe.md`, `docs/tools/TOOLS.md`, `agent-plugin/skills/mobile-debug-mcp/SKILL.md`, and `test/fixtures/contracts/tool-definitions.json`.
+
+- Evaluate low-friction Android and iOS HTTPS inspection feasibility (#85):
+  - Added self-contained pre-persistence HTTP redaction, bounded opt-in header/body capture, session isolation, ephemeral 15-minute OpenSSL CA minting, controlled local HTTPS origin, and embedded Node `CONNECT` MITM proxy harness (`test/device/automated/observe/http-inspection-support.ts` and `test/unit/observe/http-inspection-feasibility.test.ts`).
+  - Added disposable cross-platform HTTPS inspection fixtures (`test/fixtures/http-inspection-app/`) and opt-in Android/iOS feasibility runner (`test/device/automated/observe/http-inspection.feasibility.test.ts`).
+  - Published verified Android 17 (`emulator-5554` + read-only `Pixel 9 Pro`) and iOS 26.4 Simulator (`iPhone 17 Pro`) evidence and go/no-go assessment in `docs/specs/043-http-inspection-feasibility/report.md` without modifying public MCP schemas or runtime dependencies.
 
 - Add opt-in evidence-based diagnostic log filtering to `get_logs` (#87):
   - Added `diagnosticMode`, `includeCategories`, and `maxDiagnosticEntries` (`1..200`) options while preserving raw `get_logs` output by default.

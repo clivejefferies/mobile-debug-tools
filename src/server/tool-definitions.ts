@@ -50,7 +50,10 @@ const baseOrder = [
   "press_back",
   "classify_action_outcome",
   "run_journey",
-  "get_network_activity"
+  "get_network_activity",
+  "start_http_trace",
+  "get_http_trace",
+  "stop_http_trace"
 ]
 export const toolDefinitions: Tool[] = [
 ...debuggerTools,
@@ -116,7 +119,7 @@ for (const tool of toolDefinitions) {
 for (const tool of toolDefinitions) {
   tool.inputSchema.properties ??= {}
   if (['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'adjust_control', 'get_app_readiness', 'wait_for_app_ready'].includes(tool.name)) tool.description += '\nResults include device_readiness with timestamped device blocker evidence. Android reports supported power/keyguard signals; iOS signals may be unknown or explicitly unsupported. Launch/input dispatch success does not establish app visibility or input readiness. No automatic unlock or wake is performed.'
-  if (['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream'].includes(tool.name)) {
+  if (['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'get_http_trace'].includes(tool.name)) {
     Object.assign(tool.inputSchema.properties, { actionRef: {
       type: 'object' as const, additionalProperties: false, required: ['sessionId', 'actionId'], properties: {
         sessionId: { type: 'string', minLength: 1, maxLength: 128 },

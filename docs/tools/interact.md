@@ -721,6 +721,7 @@ Guidance:
 - `uiChanged=true` or `expectedElementVisible=true` means the action outcome is already verified
 - local-state actions should prefer refreshed snapshots, `expect_state`, or `expect_element_visible` over default network inspection
 - network activity is auxiliary evidence, not mandatory proof
+- `get_network_activity` infers requests heuristic-only from plain-text Android `logcat` and iOS Simulator `log show` lines (`durationMs` is always `0`, headers/bodies are unavailable, silent HTTPS traffic is unobserved, and device-wide OS logs may match slash-path heuristics); see the [HTTP inspection feasibility assessment](../specs/043-http-inspection-feasibility/report.md) for measured proxy and debug-instrumentation boundaries
 
 ## Interaction execution controls (RFC 018)
 

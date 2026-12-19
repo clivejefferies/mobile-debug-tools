@@ -23,7 +23,7 @@ import {
   wrapToolError
 } from '../common.js'
 import { handleTerminateApp, handleResetAppData, handleInstallApp, handleBuildApp, handleBuildAndInstall, handleStartApp, handleRestartApp } from './manage.js'
-import { handleGetLogs, handleCaptureScreenshot, handleCaptureDebugSnapshot, handleGetUITree, handleGetCurrentScreen, handleGetScreenFingerprint, handleStartLogStream, handleReadLogStream, handleStopLogStream } from './observe.js'
+import { handleGetLogs, handleCaptureScreenshot, handleCaptureDebugSnapshot, handleGetUITree, handleGetCurrentScreen, handleGetScreenFingerprint, handleStartLogStream, handleReadLogStream, handleStopLogStream, handleStartHttpTrace, handleGetHttpTrace, handleStopHttpTrace } from './observe.js'
 import { handleWaitForScreenChange, handleExpectScreen, handleExpectElementVisible, handleExpectState, handleAdjustControl, handleWaitForUI, handleWaitForUIChange, handleFindElement } from './interact.js'
 import { handleTap, handleTapElement, handleLongPress, handleSwipe, handleScrollToElement, handleTypeText, handlePressBack } from './input.js'
 import { handleRunJourney } from './journey.js'
@@ -79,11 +79,14 @@ export const toolHandlers: Record<string, ToolHandler> = {
   start_log_stream: handleStartLogStream,
   read_log_stream: handleReadLogStream,
   stop_log_stream: handleStopLogStream,
+  start_http_trace: handleStartHttpTrace,
+  get_http_trace: handleGetHttpTrace,
+  stop_http_trace: handleStopHttpTrace,
   classify_action_outcome: handleClassifyActionOutcome,
   get_network_activity: handleGetNetworkActivity
 }
 
-for (const name of ['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'run_journey', 'adjust_control']) {
+for (const name of ['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'get_http_trace', 'run_journey', 'adjust_control']) {
   toolHandlers[name] = correlatedHandler(name, toolHandlers[name], name === 'adjust_control', name === 'run_journey')
 }
 
