@@ -268,13 +268,14 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
     runCmd(adb, ['-s', deviceId, 'reverse', '--remove', `tcp:${proxy.port}`])
     reverseAdded = false
     await sleep(450)
-    const instrStartedAtMs = Date.now()
+    const instrRunId = `run_${Date.now()}`
+    const instrTargetUrl = `${targetUrl}&runId=${instrRunId}`
 
-    startFixture({ url: targetUrl, mode: 'standard_https', instrument: true, runTag: 'a4_instr_std' })
+    startFixture({ url: instrTargetUrl, mode: 'standard_https', instrument: true, runTag: 'a4_instr_std' })
     await mcp.waitForStatusPrefix('android', deviceId, 'STATUS HTTP 201 a4_instr_std')
 
     startFixture({
-      url: targetUrl,
+      url: instrTargetUrl,
       mode: 'pinned_https',
       pinSpki: origin.leaf.spkiSha256Base64,
       instrument: true,
@@ -292,8 +293,7 @@ async function runAndroidFeasibility(deviceId: string, mcp: McpHelper, origin: C
     })
     const rawLogcat = runCmd(adb, ['-s', deviceId, 'logcat', '-d', '-s', 'MCPHttp:I'])
     for (const line of rawLogcat.split(/\r?\n/)) {
-      const tsMatch = line.match(/"completedAtMs"\s*:\s*(\d+)/)
-      if (tsMatch && Number(tsMatch[1]) < instrStartedAtMs) continue
+      if (!line.includes(instrRunId)) continue
       parseDebugInstrumentationLine(line, instrSession)
     }
 
