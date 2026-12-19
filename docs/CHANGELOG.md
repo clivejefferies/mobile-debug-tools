@@ -8,6 +8,16 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [0.40.2]
+
+- Update the agent plugin to `0.0.14`, pinned to MCP `0.40.2`.
+
+- Improve HTTP trace ergonomics, redaction precision, and iOS Simulator proxy auto-wiring (`Spec 046`):
+  - Fixed JSON/header redaction: removed bare `session` from scalar secret keys, recursed into nested JSON objects instead of wiping whole subtrees (keeping payloads like `data.session` readable while redacting inner secrets), and broadened header redaction to any header containing `token`, `secret`, `key`, `auth`, or `cookie` (`firebase-instance-id-token`, etc.).
+  - Added optional `restartApp: true` (with `appId`) on `start_http_trace`, an already-running Android app warning when `restartApp` is omitted, and a `NO_EVENTS_CHECK_APP_RESTART` diagnostic hint on 0-event Android proxy `get_http_trace`.
+  - Added `includeHosts` / `excludeHosts` host filtering (ingestion and query time), event-driven bounded `waitForMs` (`0..30000`) on `get_http_trace`, `summaryOnly` lightweight list projection, and `eventId` single-event detail lookup.
+  - Auto-injected `SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:<port>` in iOS Simulator `start_app` and `restart_app` while an active iOS proxy trace owns that simulator.
+
 ## [0.40.1]
 
 - Update the agent plugin to `0.0.13`, pinned to MCP `0.40.1`.

@@ -37,7 +37,9 @@ export const HTTP_TRACE_LIMITS = {
   minBodyBytes: 256,
   maxBodyBytes: 16384,
   minHeaders: 1,
-  maxHeaders: 64
+  maxHeaders: 64,
+  maxHostFilters: 50,
+  maxWaitForMs: 30000
 } as const
 
 export const HTTP_TRACE_INSTRUMENTATION_PREFIX = 'MCP_HTTP_INSTRUMENTATION '
@@ -47,11 +49,14 @@ export interface StartHttpTraceInput {
   mode: HttpTraceMode
   caMode: HttpTraceCaMode
   rotateCa: boolean
+  restartApp: boolean
   deviceId?: string
   appId?: string
   sessionId?: string
   includeHeaders: boolean
   includeBodies: boolean
+  includeHosts?: string[]
+  excludeHosts?: string[]
   maxEvents: number
   maxBodyBytes: number
   maxHeaders: number
@@ -63,6 +68,11 @@ export interface GetHttpTraceInput {
   urlContains?: string
   method?: string
   statusClass?: HttpStatusClass
+  includeHosts?: string[]
+  excludeHosts?: string[]
+  waitForMs?: number
+  eventId?: string
+  summaryOnly?: boolean
 }
 
 export interface StopHttpTraceInput {
@@ -106,6 +116,8 @@ export interface CapturedHttpTraceEvent {
   headersTruncated: boolean
   requestBody: BoundedHttpBody | null
   responseBody: BoundedHttpBody | null
+  requestBodyByteLength?: number
+  responseBodyByteLength?: number
   actionAssociation: HttpActionAssociation | null
 }
 
@@ -153,6 +165,28 @@ function readOptionalString(value: unknown, field: string): string | undefined {
   return value.trim()
 }
 
+function readOptionalHostList(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) {
+    throw new Error(`INVALID_ARGUMENT: ${field} must be an array of non-empty host strings`)
+  }
+  if (value.length > HTTP_TRACE_LIMITS.maxHostFilters) {
+    throw new Error(`INVALID_ARGUMENT: ${field} supports at most ${HTTP_TRACE_LIMITS.maxHostFilters} entries`)
+  }
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      throw new Error(`INVALID_ARGUMENT: ${field} entries must be non-empty strings`)
+    }
+    const normalized = item.trim().toLowerCase().replace(/^\*\./, '').replace(/^\./, '')
+    if (normalized.length === 0) {
+      throw new Error(`INVALID_ARGUMENT: ${field} entries must contain a valid host`)
+    }
+    out.push(normalized)
+  }
+  return out
+}
+
 export function validateStartHttpTraceInput(raw: Record<string, unknown>): StartHttpTraceInput {
   const platform = raw.platform
   if (platform !== 'android' && platform !== 'ios') {
@@ -175,16 +209,23 @@ export function validateStartHttpTraceInput(raw: Record<string, unknown>): Start
   if (rotateCa && (mode !== 'proxy' || caModeRaw !== 'persistent')) {
     throw new Error('INVALID_ARGUMENT: rotateCa requires mode="proxy" and caMode="persistent"')
   }
+  const restartApp = readOptionalBool(raw.restartApp, 'restartApp', false)
+  if (restartApp && !appId) {
+    throw new Error('INVALID_ARGUMENT: appId is required when restartApp is true')
+  }
   return {
     platform,
     mode,
     caMode: caModeRaw,
     rotateCa,
+    restartApp,
     deviceId: readOptionalString(raw.deviceId, 'deviceId'),
     appId,
     sessionId: readOptionalString(raw.sessionId, 'sessionId'),
     includeHeaders: readOptionalBool(raw.includeHeaders, 'includeHeaders', HTTP_TRACE_DEFAULTS.includeHeaders),
     includeBodies: readOptionalBool(raw.includeBodies, 'includeBodies', HTTP_TRACE_DEFAULTS.includeBodies),
+    includeHosts: readOptionalHostList(raw.includeHosts, 'includeHosts'),
+    excludeHosts: readOptionalHostList(raw.excludeHosts, 'excludeHosts'),
     maxEvents: readBoundedInt(raw.maxEvents, 'maxEvents', HTTP_TRACE_LIMITS.minEvents, HTTP_TRACE_LIMITS.maxEvents, HTTP_TRACE_DEFAULTS.maxEvents),
     maxBodyBytes: readBoundedInt(raw.maxBodyBytes, 'maxBodyBytes', HTTP_TRACE_LIMITS.minBodyBytes, HTTP_TRACE_LIMITS.maxBodyBytes, HTTP_TRACE_DEFAULTS.maxBodyBytes),
     maxHeaders: readBoundedInt(raw.maxHeaders, 'maxHeaders', HTTP_TRACE_LIMITS.minHeaders, HTTP_TRACE_LIMITS.maxHeaders, HTTP_TRACE_DEFAULTS.maxHeaders)
@@ -209,7 +250,14 @@ export function validateGetHttpTraceInput(raw: Record<string, unknown>): GetHttp
     limit,
     urlContains: readOptionalString(raw.urlContains, 'urlContains'),
     method: methodRaw ? methodRaw.toUpperCase() : undefined,
-    statusClass: statusClass as HttpStatusClass | undefined
+    statusClass: statusClass as HttpStatusClass | undefined,
+    includeHosts: readOptionalHostList(raw.includeHosts, 'includeHosts'),
+    excludeHosts: readOptionalHostList(raw.excludeHosts, 'excludeHosts'),
+    waitForMs: raw.waitForMs === undefined
+      ? undefined
+      : readBoundedInt(raw.waitForMs, 'waitForMs', 0, HTTP_TRACE_LIMITS.maxWaitForMs, 0),
+    eventId: readOptionalString(raw.eventId, 'eventId'),
+    summaryOnly: raw.summaryOnly === undefined ? undefined : readOptionalBool(raw.summaryOnly, 'summaryOnly', false)
   }
 }
 

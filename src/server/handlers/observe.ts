@@ -1,5 +1,6 @@
 
 
+import { ToolsManage } from '../../manage/index.js'
 import { ToolsObserve } from '../../observe/index.js'
 import { validateDiagnosticLogsOptions } from '../../contracts/diagnostic-logs.js'
 import {
@@ -169,13 +170,32 @@ export async function handleStartHttpTrace(args: ToolCallArgs) {
     })
   }
   const res = await httpTraces.start(input)
+  if (res.success && input.restartApp && input.appId && res.device) {
+    try {
+      const restartRes = await ToolsManage.restartAppHandler({
+        platform: input.platform,
+        appId: input.appId,
+        deviceId: res.device.id
+      })
+      const ok = Boolean(restartRes.appRestarted)
+      res.app_restarted = ok
+      if (!ok) {
+        const msg = restartRes.error ?? 'restart_app did not confirm app restart'
+        res.warnings = [...(res.warnings ?? []), `Failed to restart "${input.appId}" after starting HTTP trace: ${msg}`]
+      }
+    } catch (err) {
+      res.app_restarted = false
+      const msg = err instanceof Error ? err.message : String(err)
+      res.warnings = [...(res.warnings ?? []), `Failed to restart "${input.appId}" after starting HTTP trace: ${msg}`]
+    }
+  }
   return wrapResponse(res)
 }
 
 export async function handleGetHttpTrace(args: ToolCallArgs) {
   const input = validateGetHttpTraceInput(args)
   const actionRef = validateActionRef(args.actionRef)
-  const res = httpTraces.get(input, actionRef)
+  const res = await httpTraces.getAsync(input, actionRef)
   if ('device' in res && res.device) bindEvidenceDevice(res.device)
   return wrapResponse(res)
 }

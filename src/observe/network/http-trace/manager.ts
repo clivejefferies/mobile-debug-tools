@@ -15,11 +15,12 @@ import { getXcrunCmd } from '../../../utils/ios/utils.js'
 import { resolveActionWindow, type ActionRef } from '../../evidence.js'
 import { isOpensslAvailable } from './ca.js'
 import {
-  attachActionRefStatus,
+  buildGetTraceResult,
   buildStartSuccessResult,
   buildTraceRecord,
   cleanupTraceRecord,
   parsePidofOutput,
+  waitForMatchingTraceEvent,
   waitForStreamSpawn,
   type HttpTraceManagerDeps,
   type StartHttpTraceResult,
@@ -318,39 +319,44 @@ export class HttpTraceManager {
 
       this.records.set(traceId, rec)
       this.pruneStopped()
-      return buildStartSuccessResult(rec)
+      const warnings: string[] = []
+      if (rec.platform === 'android' && rec.mode === 'proxy' && input.appId && !input.restartApp) {
+        const runningPids = this.deps.resolveAndroidAppPids?.(rec.deviceId, input.appId, rec.adbCmd)
+        if (runningPids && runningPids.size > 0) {
+          warnings.push(`Target app "${input.appId}" is already running; existing HTTP connection pools may bypass http_proxy until restarted (pass restartApp: true or call restart_app).`)
+        }
+      }
+      return buildStartSuccessResult(rec, warnings)
     } finally {
       this.pendingSessions.delete(traceId)
       if (input.mode === 'proxy') this.pendingProxyDevices.delete(deviceKey)
     }
   }
 
-  get(input: GetHttpTraceInput, actionRef?: ActionRef) {
+  getActiveProxyPort(platform: HttpTracePlatform, deviceId?: string): number | null {
+    for (const rec of this.records.values()) {
+      if (rec.status !== 'active' || rec.mode !== 'proxy' || rec.platform !== platform || rec.proxyPort === null) continue
+      if (!deviceId || deviceId === 'booted' || rec.deviceId === deviceId) return rec.proxyPort
+    }
+    return null
+  }
+
+  get(input: GetHttpTraceInput, actionRef?: ActionRef, waitedMs?: number) {
     const rec = this.records.get(input.sessionId)
     if (!rec) {
       return { success: false, trace_id: input.sessionId, status: 'not_found' as const, events: [] }
     }
-    const actionRefStatus = actionRef ? attachActionRefStatus(rec, actionRef, this.deps.resolveActionRef ?? resolveActionWindow) : null
-    const q = rec.session.query({
-      limit: input.limit, urlContains: input.urlContains, method: input.method, statusClass: input.statusClass
-    })
-    const hint = q.tlsHandshakeFailures > 0 && rec.mode === 'proxy'
-      ? {
-          code: 'MANUAL_CA_TRUST_REQUIRED_OR_PINNING' as const,
-          message: 'One or more TLS handshakes failed. Verify debug CA trust (@raw/mcp_debug_ca / user CA) or switch to mode="instrumentation" for pinned endpoints.'
-        }
-      : null
-    return {
-      success: true, trace_id: rec.traceId, status: rec.status,
-      ...(rec.streamExited ? { stream_exited: true } : {}),
-      mode: rec.mode, attribution: rec.attribution,
-      device: { platform: rec.platform, id: rec.deviceId },
-      event_count: q.eventCount, dropped_events: q.droppedEvents, max_events: q.maxEvents,
-      truncated: q.truncated, tls_handshake_failures: q.tlsHandshakeFailures,
-      ...(hint ? { diagnostic_hint: hint } : {}),
-      ...(actionRefStatus ? { action_ref: actionRefStatus } : {}),
-      events: q.events
-    }
+    return buildGetTraceResult(rec, input, this.deps.resolveActionRef ?? resolveActionWindow, actionRef, waitedMs)
+  }
+
+  async getAsync(input: GetHttpTraceInput, actionRef?: ActionRef) {
+    const waitForMs = input.waitForMs ?? 0
+    const rec = this.records.get(input.sessionId)
+    if (!rec || waitForMs <= 0 || rec.status !== 'active') return this.get(input, actionRef)
+    const initial = this.get(input, actionRef, 0)
+    if (initial.events.length > 0) return initial
+    const waitedMs = await waitForMatchingTraceEvent(rec, input, waitForMs)
+    return this.get(input, actionRef, waitedMs)
   }
 
   async stop(sessionId: string, adbTimeoutMs = 15_000) {

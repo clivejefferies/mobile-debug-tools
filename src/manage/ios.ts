@@ -3,6 +3,7 @@ import { buildIOS } from './ios/build.js'
 import type { IOSBuildOptions } from './ios/build-types.js'
 export type { IOSBuildOptions } from './ios/build-types.js'
 import { evidenceDispatch } from '../observe/evidence.js'
+import { httpTraces } from '../observe/network/http-trace/index.js'
 import { hasFiniteBudget, markDispatchStarted, remainingBudget, runWithBudget } from '../utils/operation-budget.js'
 import { promises as fs } from "fs"
 import { spawn } from "child_process"
@@ -72,7 +73,13 @@ export class iOSManage {
     validateBundleId(bundleId)
     try {
       markDispatchStarted()
-      const result = await evidenceDispatch({ platform: 'ios', id: deviceId }, () => execCommand(['simctl', 'launch', deviceId, bundleId], deviceId))
+      const activeProxyPort = httpTraces.getActiveProxyPort('ios', deviceId)
+      const launchEnv = activeProxyPort !== null
+        ? { ...process.env, SIMCTL_CHILD_MCP_HTTP_PROXY: `127.0.0.1:${activeProxyPort}` }
+        : undefined
+      const result = await evidenceDispatch({ platform: 'ios', id: deviceId }, () =>
+        execCommand(['simctl', 'launch', deviceId, bundleId], deviceId, launchEnv)
+      )
       const device = await getIOSDeviceMetadata(deviceId)
       const fingerprint = observe ? await new iOSObserve().getScreenFingerprint(deviceId).catch(() => null) : null
       const pidMatch = result.output.match(/:\s*(\d+)\s*$/)

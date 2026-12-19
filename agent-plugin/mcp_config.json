@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "--yes",
-        "mobile-debug-mcp@0.40.1",
+        "mobile-debug-mcp@0.40.2",
         "server"
       ],
       "cwd": "${PLUGIN_DATA}"

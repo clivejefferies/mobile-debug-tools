@@ -174,11 +174,14 @@ export const observeTools: Tool[] = [
         mode: { type: 'string', enum: ['proxy', 'instrumentation'], default: 'proxy', description: 'Capture mode: local proxy MITM or app debug instrumentation logs' },
         caMode: { type: 'string', enum: ['ephemeral', 'persistent'], description: 'CA lifecycle for proxy mode (defaults to "persistent" on Android for one-time debug setup and "ephemeral" on iOS Simulator)' },
         rotateCa: { type: 'boolean', default: false, description: 'Shred and regenerate the persistent local dev CA before starting (only valid with mode="proxy" and caMode="persistent")' },
+        restartApp: { type: 'boolean', default: false, description: 'Restart appId immediately after starting the trace so existing HTTP connection pools pick up the proxy (requires appId)' },
         deviceId: { type: 'string', description: 'Device Serial (Android) or UDID (iOS Simulator). Defaults to connected/booted device.' },
-        appId: { type: 'string', description: 'Android package name or iOS bundle ID (required when mode is "instrumentation")' },
+        appId: { type: 'string', description: 'Android package name or iOS bundle ID (required when mode is "instrumentation" or restartApp is true)' },
         sessionId: { type: 'string', description: 'Optional explicit trace session identifier' },
         includeHeaders: { type: 'boolean', default: false, description: 'Include redacted HTTP headers (default false)' },
         includeBodies: { type: 'boolean', default: false, description: 'Include redacted, bounded HTTP body previews (default false)' },
+        includeHosts: { type: 'array', items: { type: 'string' }, description: 'Optional hostname allowlist (exact or subdomain suffix match, up to 50 entries) applied before ring-buffer storage' },
+        excludeHosts: { type: 'array', items: { type: 'string' }, description: 'Optional hostname blocklist (exact or subdomain suffix match, up to 50 entries) applied before ring-buffer storage' },
         maxEvents: { type: 'integer', minimum: 1, maximum: 500, default: 200, description: 'Maximum retained events in ring buffer (1..500, default 200)' },
         maxBodyBytes: { type: 'integer', minimum: 256, maximum: 16384, default: 4096, description: 'Maximum UTF-8 body preview bytes (256..16384, default 4096)' },
         maxHeaders: { type: 'integer', minimum: 1, maximum: 64, default: 32, description: 'Maximum headers captured per message (1..64, default 32)' }
@@ -196,7 +199,12 @@ export const observeTools: Tool[] = [
         limit: { type: 'integer', minimum: 1, maximum: 500, description: 'Return up to the newest N matching events' },
         urlContains: { type: 'string', description: 'Case-insensitive substring filter applied to redacted URLs' },
         method: { type: 'string', description: 'HTTP method filter (e.g. GET, POST)' },
-        statusClass: { type: 'string', enum: ['2xx', '3xx', '4xx', '5xx', 'error'], description: 'Filter by HTTP status class or transport/TLS error' }
+        statusClass: { type: 'string', enum: ['2xx', '3xx', '4xx', '5xx', 'error'], description: 'Filter by HTTP status class or transport/TLS error' },
+        includeHosts: { type: 'array', items: { type: 'string' }, description: 'Optional hostname allowlist (exact or subdomain suffix match) applied to returned events' },
+        excludeHosts: { type: 'array', items: { type: 'string' }, description: 'Optional hostname blocklist (exact or subdomain suffix match) applied to returned events' },
+        waitForMs: { type: 'integer', minimum: 0, maximum: 30000, default: 0, description: 'Optional bounded wait (0..30000 ms) for at least one matching event on an active trace before returning' },
+        eventId: { type: 'string', description: 'Fetch a single captured event by id with its full captured headers/bodies' },
+        summaryOnly: { type: 'boolean', default: false, description: 'Return lightweight event summaries (omitting headers and bodies while preserving byte lengths; ignored when eventId is set)' }
       },
       required: ['sessionId']
     }

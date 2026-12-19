@@ -83,12 +83,12 @@ export function validateBundleId(bundleId: string) {
   }
 }
 
-export function execCommand(args: string[], deviceId: string = "booted"): Promise<IOSResult> {
+export function execCommand(args: string[], deviceId: string = "booted", env?: NodeJS.ProcessEnv): Promise<IOSResult> {
   return new Promise((resolve, reject) => {
     // Use spawn for better stream control and consistency with Android implementation
     const budgetMs = remainingBudget()
     checkDebuggerGuard()
-    const child = spawn(getXcrunCmd(), args)
+    const child = spawn(getXcrunCmd(), args, env ? { env } : undefined)
 
     let stdout = ''
     let stderr = ''

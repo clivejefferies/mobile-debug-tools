@@ -16,6 +16,8 @@ export interface HttpTraceSessionOptions {
   appId?: string | null
   includeHeaders: boolean
   includeBodies: boolean
+  includeHosts?: string[]
+  excludeHosts?: string[]
   maxHeaders: number
   maxBodyBytes: number
   maxEvents: number
@@ -44,6 +46,10 @@ export interface HttpEventFilter {
   urlContains?: string
   method?: string
   statusClass?: HttpStatusClass
+  includeHosts?: string[]
+  excludeHosts?: string[]
+  eventId?: string
+  summaryOnly?: boolean
 }
 
 interface ActionWindow {
@@ -73,6 +79,48 @@ function matchesStatusClass(event: CapturedHttpTraceEvent, statusClass: HttpStat
   return statusClass === `${bucket}xx`
 }
 
+function extractHostname(rawUrl: string): string | null {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  } catch {
+    return null
+  }
+}
+
+function hostMatchesPattern(hostname: string, pattern: string): boolean {
+  return hostname === pattern || hostname.endsWith(`.${pattern}`)
+}
+
+export function matchesHostFilters(rawUrl: string, includeHosts?: string[], excludeHosts?: string[]): boolean {
+  const hasInclude = Boolean(includeHosts && includeHosts.length > 0)
+  const hasExclude = Boolean(excludeHosts && excludeHosts.length > 0)
+  if (!hasInclude && !hasExclude) return true
+  const hostname = extractHostname(rawUrl)
+  if (!hostname) return !hasInclude
+  if (hasInclude && !includeHosts!.some((p) => hostMatchesPattern(hostname, p))) return false
+  if (hasExclude && excludeHosts!.some((p) => hostMatchesPattern(hostname, p))) return false
+  return true
+}
+
+function matchesEventFilter(evt: CapturedHttpTraceEvent, filter: HttpEventFilter, needle?: string): boolean {
+  if (filter.eventId && evt.id !== filter.eventId) return false
+  if (filter.method && evt.method !== filter.method) return false
+  if (needle && !evt.url.toLowerCase().includes(needle)) return false
+  if (filter.statusClass && !matchesStatusClass(evt, filter.statusClass)) return false
+  if (!matchesHostFilters(evt.url, filter.includeHosts, filter.excludeHosts)) return false
+  return true
+}
+
+function projectSummary(evt: CapturedHttpTraceEvent): CapturedHttpTraceEvent {
+  return {
+    ...evt,
+    requestHeaders: null,
+    responseHeaders: null,
+    requestBody: null,
+    responseBody: null
+  }
+}
+
 export class HttpTraceSession {
   readonly sessionId: string
   readonly platform: HttpTracePlatform
@@ -81,11 +129,14 @@ export class HttpTraceSession {
   readonly appId: string | null
   readonly includeHeaders: boolean
   readonly includeBodies: boolean
+  readonly includeHosts?: string[]
+  readonly excludeHosts?: string[]
   readonly maxHeaders: number
   readonly maxBodyBytes: number
   readonly maxEvents: number
   private readonly events: CapturedHttpTraceEvent[] = []
   private readonly actionWindows: ActionWindow[] = []
+  private readonly listeners = new Set<(event: CapturedHttpTraceEvent | null) => void>()
   private sequence = 0
   private dropped = 0
   private tlsHandshakeFailures = 0
@@ -98,9 +149,20 @@ export class HttpTraceSession {
     this.appId = options.attribution === 'device_proxy_unattributed' ? null : (options.appId ?? null)
     this.includeHeaders = options.includeHeaders
     this.includeBodies = options.includeBodies
+    this.includeHosts = options.includeHosts
+    this.excludeHosts = options.excludeHosts
     this.maxHeaders = options.maxHeaders
     this.maxBodyBytes = options.maxBodyBytes
     this.maxEvents = options.maxEvents
+  }
+
+  subscribe(listener: (event: CapturedHttpTraceEvent | null) => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  notifyStopped(): void {
+    for (const listener of [...this.listeners]) listener(null)
   }
 
   associateActionWindow(sessionId: string, actionId: string, startedAtMs: number, endedAtMs: number): void {
@@ -154,12 +216,23 @@ export class HttpTraceSession {
     }
   }
 
-  record(input: RawHttpEventInput): CapturedHttpTraceEvent {
-    const reqHeaderResult = this.includeHeaders ? redactHeaders(input.requestHeaders, this.maxHeaders) : null
-    const resHeaderResult = this.includeHeaders ? redactHeaders(input.responseHeaders, this.maxHeaders) : null
+  private resolveHeaders(input: RawHttpEventInput) {
+    if (!this.includeHeaders) {
+      return { requestHeaders: null, responseHeaders: null, headersTruncated: false }
+    }
+    const req = redactHeaders(input.requestHeaders, this.maxHeaders)
+    const res = redactHeaders(input.responseHeaders, this.maxHeaders)
+    return {
+      requestHeaders: req.headers,
+      responseHeaders: res.headers,
+      headersTruncated: req.truncated || res.truncated
+    }
+  }
+
+  private buildEvent(input: RawHttpEventInput): CapturedHttpTraceEvent {
+    const headers = this.resolveHeaders(input)
     const statusCode = input.statusCode
     const networkError = input.networkError ?? null
-    if (networkError === 'tls_handshake_failed') this.tlsHandshakeFailures += 1
     const isSuccess = networkError === null && statusCode !== null && statusCode >= 200 && statusCode < 400
     const isUnattributed = this.attribution === 'device_proxy_unattributed'
     const bodies = this.resolveBodies(
@@ -167,8 +240,7 @@ export class HttpTraceSession {
       readHeader(input.requestHeaders, 'content-type'),
       readHeader(input.responseHeaders, 'content-type')
     )
-
-    const event: CapturedHttpTraceEvent = {
+    return {
       id: `${this.sessionId}-evt-${++this.sequence}`,
       sessionId: this.sessionId,
       platform: this.platform,
@@ -185,19 +257,27 @@ export class HttpTraceSession {
       startedAtMs: input.startedAtMs,
       completedAtMs: input.completedAtMs,
       durationMs: Math.max(0, input.completedAtMs - input.startedAtMs),
-      requestHeaders: reqHeaderResult ? reqHeaderResult.headers : null,
-      responseHeaders: resHeaderResult ? resHeaderResult.headers : null,
-      headersTruncated: Boolean(reqHeaderResult?.truncated || resHeaderResult?.truncated),
+      requestHeaders: headers.requestHeaders,
+      responseHeaders: headers.responseHeaders,
+      headersTruncated: headers.headersTruncated,
       requestBody: bodies.requestBody,
       responseBody: bodies.responseBody,
+      requestBodyByteLength: input.requestBodyByteLength ?? input.requestBody?.byteLength ?? 0,
+      responseBodyByteLength: input.responseBodyByteLength ?? input.responseBody?.byteLength ?? 0,
       actionAssociation: this.matchAction(input.startedAtMs, input.completedAtMs)
     }
+  }
 
+  record(input: RawHttpEventInput): CapturedHttpTraceEvent | null {
+    if (!matchesHostFilters(input.url, this.includeHosts, this.excludeHosts)) return null
+    if (input.networkError === 'tls_handshake_failed') this.tlsHandshakeFailures += 1
+    const event = this.buildEvent(input)
     if (this.events.length >= this.maxEvents) {
       this.events.shift()
       this.dropped += 1
     }
     this.events.push(event)
+    for (const listener of [...this.listeners]) listener(event)
     return event
   }
 
@@ -210,14 +290,10 @@ export class HttpTraceSession {
     truncated: boolean
   } {
     const needle = filter.urlContains?.toLowerCase()
-    const filtered = this.events.filter((evt) => {
-      if (filter.method && evt.method !== filter.method) return false
-      if (needle && !evt.url.toLowerCase().includes(needle)) return false
-      if (filter.statusClass && !matchesStatusClass(evt, filter.statusClass)) return false
-      return true
-    })
+    const filtered = this.events.filter((evt) => matchesEventFilter(evt, filter, needle))
     const capped = filter.limit !== undefined && filtered.length > filter.limit
-    const events = capped ? filtered.slice(filtered.length - filter.limit!) : filtered
+    const sliced = capped ? filtered.slice(filtered.length - filter.limit!) : filtered
+    const events = filter.summaryOnly && !filter.eventId ? sliced.map(projectSummary) : sliced
     return {
       events,
       eventCount: this.events.length,
