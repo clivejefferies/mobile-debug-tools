@@ -62,11 +62,11 @@ export function buildSetupGuidance(
   if (platform === 'android') {
     if (effectiveCaMode === 'persistent') {
       return {
-        summary: 'Android global http_proxy and adb reverse are active using the reusable local dev CA (preserved across sessions; pass rotateCa: true to regenerate). Release builds ignore debug-overrides.',
+        summary: 'Android global http_proxy and adb reverse are active using the reusable local dev CA (preserved across sessions; pass rotateCa: true to regenerate, then re-copy/reinstall the new root CA). Release builds ignore debug-overrides.',
         required_steps: [
           caCertPath
-            ? `One-time setup: copy ${caCertPath} to src/debug/res/raw/mcp_debug_ca.pem with <debug-overrides> in network_security_config.xml and rebuild the debug APK once (or install the CA once in Android Settings for <certificates src="user"/>).`
-            : 'One-time setup: configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca (or user CAs) using the reusable local dev CA.',
+            ? `Once per root CA: copy ${caCertPath} to src/debug/res/raw/mcp_debug_ca.pem with <debug-overrides> in network_security_config.xml and rebuild the debug APK (or install the CA in Android Settings for <certificates src="user"/>). Repeat after rotateCa: true or automatic root replacement.`
+            : 'Once per root CA: configure <debug-overrides> in src/debug/res/xml/network_security_config.xml to trust @raw/mcp_debug_ca (or user CAs) using the reusable local dev CA; repeat after root rotation or replacement.',
           'If the target app was already running before start_http_trace, restart it (e.g. restart_app) so existing HTTP connection pools pick up the new http_proxy.',
           'Exercise the flow, call get_http_trace, and finish with stop_http_trace (check cleanup.warnings if ADB disconnects).'
         ],

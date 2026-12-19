@@ -196,7 +196,9 @@ async function runAdbCleanup(
 }
 
 async function closeTraceProxy(rec: TraceRecord, warnings: string[]): Promise<boolean> {
-  if (!rec.proxy) return true
+  if (!rec.proxy) {
+    return rec.lastCleanup?.ca_destroyed ?? (rec.mode !== 'proxy' || rec.caMode !== 'persistent')
+  }
   try {
     await rec.proxy.close()
     const caDestroyed = rec.proxy.ca.isDestroyed()

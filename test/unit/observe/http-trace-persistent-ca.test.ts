@@ -58,12 +58,22 @@ function testPersistentCaLifecycleAndRecovery(): void {
       assert.equal(statSync(path.join(caDir, 'ca.key.pem')).mode & 0o777, 0o600)
     }
 
-    // Issued leaf cert is short-lived (<= 15m + 5m skew = 20m) even though root CA is 90 days
+    // Issued leaf cert is strictly <= 15 minutes even though root CA is 90 days
     const leaf = first.issueLeafCert(['api.example.test'])
     const leafX509 = new X509Certificate(leaf.certPem)
     const leafLifetimeMs = new Date(leafX509.validTo).getTime() - new Date(leafX509.validFrom).getTime()
-    assert.ok(leafLifetimeMs <= 21 * 60 * 1000, `Expected short-lived leaf cert, got ${leafLifetimeMs}ms`)
+    assert.ok(leafLifetimeMs <= 15 * 60 * 1000, `Expected <= 15m leaf cert, got ${leafLifetimeMs}ms`)
     assert.equal(leafX509.verify(new X509Certificate(first.certPem).publicKey), true)
+
+    // Concurrent rotation on another handle does not break active handle's signing identity
+    const rotatedWhileActive = createOrLoadPersistentCa({ caDir, rotate: true })
+    assert.notEqual(rotatedWhileActive.spkiSha256Base64, first.spkiSha256Base64)
+    const leafAfterConcurrentRotate = first.issueLeafCert(['uncached-after-rotate.test'])
+    assert.equal(
+      new X509Certificate(leafAfterConcurrentRotate.certPem).verify(new X509Certificate(first.certPem).publicKey),
+      true
+    )
+    rotatedWhileActive.destroy()
 
     const firstLeafDir = first.leafWorkDir
     assert.ok(existsSync(firstLeafDir))
@@ -74,18 +84,18 @@ function testPersistentCaLifecycleAndRecovery(): void {
     assert.equal(existsSync(first.certPath), true)
     assert.throws(() => first.issueLeafCert(['after-stop.test']), /CA_DESTROYED/)
 
-    // Second load: reuses same cert/SPKI
+    // Second load: reuses the latest persistent cert/SPKI (from rotatedWhileActive)
     const second = createOrLoadPersistentCa({ caDir })
     assert.equal(second.mode, 'persistent')
     assert.equal(second.reused, true)
     assert.equal(second.certPath, first.certPath)
-    assert.equal(second.spkiSha256Base64, first.spkiSha256Base64)
+    assert.equal(second.spkiSha256Base64, rotatedWhileActive.spkiSha256Base64)
     second.destroy()
 
     // Rotation: mints fresh CA with new SPKI
     const rotated = createOrLoadPersistentCa({ caDir, rotate: true })
     assert.equal(rotated.reused, false)
-    assert.notEqual(rotated.spkiSha256Base64, first.spkiSha256Base64)
+    assert.notEqual(rotated.spkiSha256Base64, second.spkiSha256Base64)
     rotated.destroy()
 
     // Corrupted cert file: auto-recovers instead of throwing
@@ -99,10 +109,28 @@ function testPersistentCaLifecycleAndRecovery(): void {
   }
 }
 
+async function testExpiredLeafCacheRefresh(): Promise<void> {
+  const caDir = mkdtempSync(path.join(tmpdir(), 'mcp-leaf-refresh-test-'))
+  try {
+    // 0.05 min = 3s total lifetime (1s backdated, 2s forward, 0.75s refresh margin)
+    const ca = createOrLoadPersistentCa({ caDir, leafValidityMinutes: 0.05 })
+    const leaf1 = ca.issueLeafCert(['refresh.example.test'])
+    const leaf1Cached = ca.issueLeafCert(['refresh.example.test'])
+    assert.equal(leaf1Cached.certSha256Hex, leaf1.certSha256Hex)
+    await new Promise((r) => setTimeout(r, 1_500))
+    const leaf2 = ca.issueLeafCert(['refresh.example.test'])
+    assert.notEqual(leaf2.certSha256Hex, leaf1.certSha256Hex)
+    ca.destroy()
+  } finally {
+    rmSync(caDir, { recursive: true, force: true })
+  }
+}
+
 async function testManagerPersistentReuseAndGuidance(): Promise<void> {
   const caDir = mkdtempSync(path.join(tmpdir(), 'mcp-mgr-ca-test-'))
   try {
     let proxyVal = 'null'
+    let failReverseRemoveOnce = false
     const deps: HttpTraceManagerDeps = {
       async resolveDevice(platform, deviceId) {
         return { id: deviceId ?? (platform === 'android' ? 'emulator-5554' : 'sim-1'), platform, simulator: platform === 'ios' }
@@ -110,6 +138,10 @@ async function testManagerPersistentReuseAndGuidance(): Promise<void> {
       getAdbExecutable: () => 'adb',
       getXcrunExecutable: () => 'xcrun',
       execAdb(args) {
+        if (args[0] === 'reverse' && args[1] === '--remove' && failReverseRemoveOnce) {
+          failReverseRemoveOnce = false
+          throw new Error('adb disconnected during reverse remove')
+        }
         if (args[1] === 'settings' && args[2] === 'get') return proxyVal
         if (args[1] === 'settings' && args[2] === 'put') proxyVal = args[5] ?? 'null'
         return ''
@@ -154,12 +186,20 @@ async function testManagerPersistentReuseAndGuidance(): Promise<void> {
     assert.equal(stop2.cleanup?.ca_destroyed, false)
     assert.deepEqual(stop2.cleanup?.warnings, [])
 
-    // Session 3 rotates the persistent CA
+    // Session 3 rotates the persistent CA and preserves ca_destroyed=false across cleanup retry
     const s3 = await mgr.start(validateStartHttpTraceInput({ platform: 'android', sessionId: 'and-3', rotateCa: true }))
     assert.equal(s3.success, true)
     assert.equal(s3.ca?.reused, false)
     assert.notEqual(s3.ca?.spki_sha256_base64, s1.ca?.spki_sha256_base64)
-    await mgr.stop('and-3')
+    failReverseRemoveOnce = true
+    const stop3First = await mgr.stop('and-3')
+    assert.equal(stop3First.success, false)
+    assert.equal(stop3First.cleanup?.ca_destroyed, false)
+    assert.ok((stop3First.cleanup?.warnings.length ?? 0) > 0)
+    const stop3Retry = await mgr.stop('and-3')
+    assert.equal(stop3Retry.success, true)
+    assert.equal(stop3Retry.cleanup?.ca_destroyed, false)
+    assert.deepEqual(stop3Retry.cleanup?.warnings, [])
 
     // iOS defaults to ephemeral CA and shreds it on stop
     const iosStart = await mgr.start(validateStartHttpTraceInput({ platform: 'ios', sessionId: 'ios-1' }))
@@ -246,6 +286,7 @@ async function testInMemoryProxyWithPersistentCa(): Promise<void> {
 
 testCaModeValidation()
 testPersistentCaLifecycleAndRecovery()
+await testExpiredLeafCacheRefresh()
 await testManagerPersistentReuseAndGuidance()
 await testInMemoryProxyWithPersistentCa()
 console.log('http-trace-persistent-ca unit tests passed')

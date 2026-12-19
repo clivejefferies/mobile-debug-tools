@@ -267,10 +267,11 @@ only scrapes plain-text OS logs and misses silent HTTPS traffic).
   overwrites a pre-existing user proxy; restores `:0` on stop). Defaults to a reusable local dev CA
   (`~/.mobile-debug-mcp/dev-ca/ca.cert.pem`, `caMode: "persistent"`), so copying the public `.pem` into
   `src/debug/res/raw/mcp_debug_ca.pem` with `<debug-overrides>` in `src/debug/res/xml/network_security_config.xml`
-  (or installing it once in emulator Settings for `<certificates src="user"/>`) is a one-time setup across
-  sessions; pass `rotateCa: true` to regenerate it or `caMode: "ephemeral"` for a per-session CA. **Restart
-  already-running apps** (`restart_app`) after `start_http_trace` so existing HTTP connection pools pick up
-  `http_proxy`. Release builds ignore `<debug-overrides>`.
+  (or installing it in emulator Settings for `<certificates src="user"/>`) is needed once per root CA across
+  reused sessions; pass `rotateCa: true` to regenerate it (re-copy/rebuild or reinstall after rotation or
+  automatic root replacement) or `caMode: "ephemeral"` for a per-session CA. **Restart already-running apps**
+  (`restart_app`) after `start_http_trace` so existing HTTP connection pools pick up `http_proxy`. Release
+  builds ignore `<debug-overrides>`.
 - **iOS Simulator `proxy` mode**: installs this session's 15-minute ephemeral CA via `simctl keychain add-root-cert`
   and never modifies macOS system proxy (`networksetup`). Launch the app with
   `SIMCTL_CHILD_MCP_HTTP_PROXY=127.0.0.1:<port>` and a `#if DEBUG` hook applying `MCP_HTTP_PROXY`

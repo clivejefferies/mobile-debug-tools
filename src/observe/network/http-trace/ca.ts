@@ -219,6 +219,7 @@ interface BuildHandleOptions {
   directory: string
   leafWorkDir: string
   caKeyPath: string
+  signingKeyPath: string
   certPath: string
   certPem: string
   baseCnf: string
@@ -230,7 +231,7 @@ interface BuildHandleOptions {
 function buildCaHandle(opts: BuildHandleOptions): EphemeralCa {
   const spkiSha256Base64 = computeSpkiSha256Base64(opts.certPem)
   const certSha256Hex = createHash('sha256').update(new X509Certificate(opts.certPem).raw).digest('hex')
-  const leafCache = new Map<string, IssuedCert>()
+  const leafCache = new Map<string, { cert: IssuedCert; expiresAtMs: number }>()
   let leafCounter = 0
   let issuanceStopped = false
   let workDirRemoved = false
@@ -239,16 +240,18 @@ function buildCaHandle(opts: BuildHandleOptions): EphemeralCa {
     if (issuanceStopped) throw new Error('CA_DESTROYED')
     const unique = [...new Set(hosts.map((h) => h.trim()).filter(Boolean))].sort()
     const key = unique.join(',')
-    const cached = leafCache.get(key)
-    if (cached) return cached
     const now = Date.now()
-    const leafStart = new Date(Math.max(opts.validFrom.getTime(), now - 5 * 60 * 1000))
-    const leafEnd = new Date(Math.min(opts.validUntil.getTime(), now + opts.leafValidityMinutes * 60 * 1000))
+    const cached = leafCache.get(key)
+    const refreshMarginMs = Math.min(60_000, Math.floor((opts.leafValidityMinutes * 60_000) / 4))
+    if (cached && now < cached.expiresAtMs - refreshMarginMs) return cached.cert
+    const backdateMs = Math.min(5 * 60 * 1000, Math.floor((opts.leafValidityMinutes * 60 * 1000) / 3))
+    const leafStart = new Date(Math.max(opts.validFrom.getTime(), now - backdateMs))
+    const leafEnd = new Date(Math.min(opts.validUntil.getTime(), leafStart.getTime() + opts.leafValidityMinutes * 60 * 1000))
     const issued = issueLeafWithOpenssl(
       opts.openssl, opts.leafWorkDir, opts.baseCnf,
       asn1UtcTime(leafStart), asn1UtcTime(leafEnd), unique, ++leafCounter
     )
-    leafCache.set(key, issued)
+    leafCache.set(key, { cert: issued, expiresAtMs: leafEnd.getTime() })
     return issued
   }
 
@@ -256,7 +259,8 @@ function buildCaHandle(opts: BuildHandleOptions): EphemeralCa {
     issuanceStopped = true
     leafCache.clear()
     if (workDirRemoved) return
-    if (opts.mode === 'ephemeral') {
+    shredFile(opts.signingKeyPath)
+    if (opts.mode === 'ephemeral' && opts.caKeyPath !== opts.signingKeyPath) {
       shredFile(opts.caKeyPath)
     }
     rmSync(opts.leafWorkDir, { recursive: true, force: true })
@@ -295,7 +299,7 @@ export function createEphemeralCa(commonName: string, validityMinutes: number = 
     const certPem = mintRootCaFiles(openssl, directory, baseCnf, caKeyPath, certPath, commonName, validFrom, validUntil)
     return buildCaHandle({
       mode: 'ephemeral', reused: false, openssl, directory, leafWorkDir: directory,
-      caKeyPath, certPath, certPem, baseCnf, validFrom, validUntil, leafValidityMinutes: validityMinutes
+      caKeyPath, signingKeyPath: caKeyPath, certPath, certPem, baseCnf, validFrom, validUntil, leafValidityMinutes: validityMinutes
     })
   } catch (err) {
     rmSync(directory, { recursive: true, force: true })
@@ -314,28 +318,42 @@ export function createOrLoadPersistentCa(options: PersistentCaOptions = {}): Eph
     const certsDir = initOpensslWorkDir(leafWorkDir)
     const caKeyPath = path.join(caDir, 'ca.key.pem')
     const certPath = path.join(caDir, 'ca.cert.pem')
-    const baseCnf = buildCaConfig(leafWorkDir, certsDir, certPath, caKeyPath, PERSISTENT_CA_COMMON_NAME)
     const leafValidityMinutes = options.leafValidityMinutes ?? HTTP_TRACE_DEFAULTS.caValidityMinutes
 
+    let reused = false
+    let certPem: string
+    let validFrom: Date
+    let validUntil: Date
     const loaded = options.rotate ? null : tryLoadValidPersistentCa(caDir, caKeyPath, certPath)
     if (loaded) {
-      return buildCaHandle({
-        mode: 'persistent', reused: true, openssl, directory: caDir, leafWorkDir,
-        caKeyPath, certPath, certPem: loaded.certPem, baseCnf,
-        validFrom: loaded.validFrom, validUntil: loaded.validUntil, leafValidityMinutes
-      })
+      reused = true
+      certPem = loaded.certPem
+      validFrom = loaded.validFrom
+      validUntil = loaded.validUntil
+    } else {
+      shredFile(caKeyPath)
+      rmSync(certPath, { force: true })
+      const validityDays = options.validityDays ?? HTTP_TRACE_DEFAULTS.persistentCaValidityDays
+      const now = Date.now()
+      validFrom = new Date(now - 5 * 60 * 1000)
+      validUntil = new Date(now + validityDays * 24 * 60 * 60 * 1000)
+      const mintCnf = buildCaConfig(leafWorkDir, certsDir, certPath, caKeyPath, PERSISTENT_CA_COMMON_NAME)
+      certPem = mintRootCaFiles(openssl, leafWorkDir, mintCnf, caKeyPath, certPath, PERSISTENT_CA_COMMON_NAME, validFrom, validUntil)
     }
 
-    shredFile(caKeyPath)
-    rmSync(certPath, { force: true })
-    const validityDays = options.validityDays ?? HTTP_TRACE_DEFAULTS.persistentCaValidityDays
-    const now = Date.now()
-    const validFrom = new Date(now - 5 * 60 * 1000)
-    const validUntil = new Date(now + validityDays * 24 * 60 * 60 * 1000)
-    const certPem = mintRootCaFiles(openssl, leafWorkDir, baseCnf, caKeyPath, certPath, PERSISTENT_CA_COMMON_NAME, validFrom, validUntil)
+    // Snapshot key and cert into this session's isolated leaf workspace so concurrent
+    // rotation on another session cannot change this handle's signing identity.
+    const snapshotKeyPath = path.join(leafWorkDir, 'session-ca.key.pem')
+    const snapshotCertPath = path.join(leafWorkDir, 'session-ca.cert.pem')
+    writeFileSync(snapshotKeyPath, readFileSync(caKeyPath), { mode: 0o600 })
+    bestEffortChmod(snapshotKeyPath, 0o600)
+    writeFileSync(snapshotCertPath, certPem, { mode: 0o644 })
+    const snapshotCnf = buildCaConfig(leafWorkDir, certsDir, snapshotCertPath, snapshotKeyPath, PERSISTENT_CA_COMMON_NAME)
+
     return buildCaHandle({
-      mode: 'persistent', reused: false, openssl, directory: caDir, leafWorkDir,
-      caKeyPath, certPath, certPem, baseCnf, validFrom, validUntil, leafValidityMinutes
+      mode: 'persistent', reused, openssl, directory: caDir, leafWorkDir,
+      caKeyPath, signingKeyPath: snapshotKeyPath, certPath, certPem, baseCnf: snapshotCnf,
+      validFrom, validUntil, leafValidityMinutes
     })
   } catch (err) {
     rmSync(leafWorkDir, { recursive: true, force: true })

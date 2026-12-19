@@ -60,7 +60,7 @@ When `mode === 'proxy'`:
 ## Platform Differences & Guidance
 
 - **Android (`mode: "proxy"`):** Defaults to `caMode: "persistent"`. `setup_guidance` explains:
-  1. One-time setup: copy `ca.cert_path` to `src/debug/res/raw/mcp_debug_ca.pem` with `<debug-overrides>` in `network_security_config.xml` and rebuild once (or install once in Android Settings for `<certificates src="user"/>`).
+  1. Once per root CA: copy `ca.cert_path` to `src/debug/res/raw/mcp_debug_ca.pem` with `<debug-overrides>` in `network_security_config.xml` and rebuild (or install in Android Settings for `<certificates src="user"/>`). Repeat after `rotateCa: true` or automatic root replacement.
   2. **Restart already-running apps** (`restart_app`) after `start_http_trace` so existing HTTP connection pools pick up the new `http_proxy`.
   3. Call `get_http_trace`, then `stop_http_trace`.
 - **iOS Simulator (`mode: "proxy"`):** Defaults to `caMode: "ephemeral"` because `simctl keychain add-root-cert` is automatic and `simctl keychain reset` is never run. Users may still pass `caMode: "persistent"` explicitly if desired.
@@ -90,5 +90,5 @@ When `mode === 'proxy'`:
 2. **AC2 — iOS default ephemeral unchanged:** An iOS Simulator `mode: "proxy"` trace defaults to `ca.mode === "ephemeral"`, `key_destroyed_on_stop: true`, `reused: false`, and `stop_http_trace` shreds and deletes the CA (`cleanup.ca_destroyed: true`). Explicit `caMode: "ephemeral"` on Android behaves identically.
 3. **AC3 — Rotation & recovery:** `rotateCa: true` on a persistent trace shreds the prior key and mints a new CA (`reused: false`, different `spki_sha256_base64`). A corrupted or expired persistent CA is automatically replaced without failing start. Passing `rotateCa: true` with `caMode: "ephemeral"` or `mode: "instrumentation"` returns `INVALID_ARGUMENT`.
 4. **AC4 — Leaf cert signing & short validity:** Leaf certs issued by a persistent CA validate against `ca.cert.pem`, have <=15-minute validity, and work end-to-end through the MITM proxy.
-5. **AC5 — Guidance & docs:** Android proxy `setup_guidance`, `docs/tools/observe.md`, `docs/tools/TOOLS.md`, and `agent-plugin/skills/mobile-debug-mcp/SKILL.md` document one-time persistent CA setup and restarting already-running Android apps after `start_http_trace`.
+5. **AC5 — Guidance & docs:** Android proxy `setup_guidance`, `docs/tools/observe.md`, `docs/tools/TOOLS.md`, and `agent-plugin/skills/mobile-debug-mcp/SKILL.md` document once-per-root-CA persistent setup (repeating after `rotateCa: true` or automatic root replacement) and restarting already-running Android apps after `start_http_trace`.
 6. **AC6 — Verification:** `npm run verify` passes (lint, quality/architecture gates, build, unit tests, agent-plugin sync check) and live Android emulator smoke verification confirms persistent CA reuse + clean teardown.

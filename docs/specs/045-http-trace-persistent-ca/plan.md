@@ -12,7 +12,7 @@
 5. `src/observe/network/http-trace/setup.ts` — persistent vs ephemeral Android guidance + restart-app step.
 6. `src/server/definitions/observe.ts` & `test/fixtures/contracts/tool-definitions.json` — add `caMode` and `rotateCa` to `start_http_trace` inputSchema.
 7. `docs/tools/observe.md`, `docs/tools/TOOLS.md`, `agent-plugin/skills/mobile-debug-mcp/SKILL.md` (+ synced plugin copies via `npm run sync:agent-plugin`), `docs/CHANGELOG.md`.
-8. `test/unit/observe/http-trace.test.ts` — unit tests covering AC1–AC5.
+8. `test/unit/observe/http-trace-persistent-ca.test.ts` — unit tests covering AC1–AC5.
 
 ## Implementation Checklist
 
@@ -29,10 +29,10 @@
 
 | AC | Check | Command |
 | --- | --- | --- |
-| AC1 | Unit tests: two consecutive Android traces reuse CA, `reused: false -> true`, `ca_destroyed: false`, zero warnings, leaf dir removed | `npx tsx test/unit/observe/http-trace.test.ts` |
-| AC2 | Unit tests: iOS default ephemeral + Android explicit ephemeral shred CA (`ca_destroyed: true`) | `npx tsx test/unit/observe/http-trace.test.ts` |
-| AC3 | Unit tests: `rotateCa: true`, corrupted/expired auto-recovery, invalid `rotateCa` combos rejected | `npx tsx test/unit/observe/http-trace.test.ts` |
-| AC4 | Unit tests: in-memory HTTPS MITM through persistent CA validates against `ca.cert.pem` and leaf validity <= 15m | `npx tsx test/unit/observe/http-trace.test.ts` |
+| AC1 | Unit tests: two consecutive Android traces reuse CA, `reused: false -> true`, `ca_destroyed: false`, zero warnings, leaf dir removed | `npx tsx test/unit/observe/http-trace-persistent-ca.test.ts` |
+| AC2 | Unit tests: iOS default ephemeral + Android explicit ephemeral shred CA (`ca_destroyed: true`) | `npx tsx test/unit/observe/http-trace-persistent-ca.test.ts` |
+| AC3 | Unit tests: `rotateCa: true`, corrupted/expired auto-recovery, invalid `rotateCa` combos rejected | `npx tsx test/unit/observe/http-trace-persistent-ca.test.ts` |
+| AC4 | Unit tests: in-memory HTTPS MITM through persistent CA validates against `ca.cert.pem` and leaf validity <= 15m | `npx tsx test/unit/observe/http-trace-persistent-ca.test.ts` |
 | AC5 | Unit tests + `tool_definitions_parity.test.ts` + `agent-plugin-export.test.ts` | `npm run verify` |
 | AC6 | Maintainer verify + live Android emulator check (`emulator-5554`: two consecutive proxy traces reuse CA + clean teardown) | `npm run verify` + live `tsx` check |
 
