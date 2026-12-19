@@ -166,12 +166,14 @@ export const observeTools: Tool[] = [
   },
 {
     name: 'start_http_trace',
-    description: 'Start an opt-in, session-scoped HTTPS inspection trace on Android or iOS Simulator. Mode "proxy" runs a local Node TLS CONNECT MITM proxy with a 15-minute ephemeral CA (never modifies macOS system proxy or overwrites an existing Android http_proxy). Mode "instrumentation" ingests MCP_HTTP_INSTRUMENTATION JSON log lines for certificate-pinned apps and physical Android devices.',
+    description: 'Start an opt-in, session-scoped HTTPS inspection trace on Android or iOS Simulator. Mode "proxy" runs a local Node TLS CONNECT MITM proxy (defaulting to a reusable local dev CA on Android for one-time debug setup and a 15-minute ephemeral CA on iOS Simulator; never modifies macOS system proxy or overwrites an existing Android http_proxy). On Android, restart already-running apps after start_http_trace so existing connection pools pick up http_proxy. Mode "instrumentation" ingests MCP_HTTP_INSTRUMENTATION JSON log lines for certificate-pinned apps and physical Android devices.',
     inputSchema: {
       type: 'object',
       properties: {
         platform: { type: 'string', enum: ['android', 'ios'], description: 'Target platform' },
         mode: { type: 'string', enum: ['proxy', 'instrumentation'], default: 'proxy', description: 'Capture mode: local proxy MITM or app debug instrumentation logs' },
+        caMode: { type: 'string', enum: ['ephemeral', 'persistent'], description: 'CA lifecycle for proxy mode (defaults to "persistent" on Android for one-time debug setup and "ephemeral" on iOS Simulator)' },
+        rotateCa: { type: 'boolean', default: false, description: 'Shred and regenerate the persistent local dev CA before starting (only valid with mode="proxy" and caMode="persistent")' },
         deviceId: { type: 'string', description: 'Device Serial (Android) or UDID (iOS Simulator). Defaults to connected/booted device.' },
         appId: { type: 'string', description: 'Android package name or iOS bundle ID (required when mode is "instrumentation")' },
         sessionId: { type: 'string', description: 'Optional explicit trace session identifier' },
@@ -201,7 +203,7 @@ export const observeTools: Tool[] = [
   },
 {
     name: 'stop_http_trace',
-    description: 'Stop an active HTTP trace session, close sockets, restore Android http_proxy to :0, remove owned adb reverse rules, and shred ephemeral CA private keys.',
+    description: 'Stop an active HTTP trace session, close sockets, restore Android http_proxy to :0, remove owned adb reverse rules, clean up per-session leaf cert files, and shred ephemeral CA private keys (persistent local dev CAs are preserved for reuse).',
     inputSchema: {
       type: 'object',
       properties: {

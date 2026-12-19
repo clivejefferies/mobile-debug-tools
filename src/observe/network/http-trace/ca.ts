@@ -1,9 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, X509Certificate } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
+import { HTTP_TRACE_DEFAULTS, type HttpTraceCaMode } from '../../../contracts/http-trace.js'
+
+const PERSISTENT_MIN_REMAINING_MS = 24 * 60 * 60 * 1000
+const PERSISTENT_CA_COMMON_NAME = 'MCP Proxy Local Dev Root CA'
 
 function resolveOpenssl(): string {
   if (existsSync('/opt/homebrew/bin/openssl')) return '/opt/homebrew/bin/openssl'
@@ -17,6 +21,13 @@ export function isOpensslAvailable(): boolean {
   } catch {
     return false
   }
+}
+
+export function resolvePersistentCaDir(overrideDir?: string): string {
+  if (overrideDir && overrideDir.trim().length > 0) return overrideDir.trim()
+  const envDir = process.env.MOBILE_DEBUG_MCP_CA_DIR?.trim()
+  if (envDir && envDir.length > 0) return envDir
+  return path.join(homedir(), '.mobile-debug-mcp', 'dev-ca')
 }
 
 function asn1UtcTime(date: Date): string {
@@ -38,7 +49,10 @@ export interface IssuedCert {
 }
 
 export interface EphemeralCa {
+  readonly mode: HttpTraceCaMode
+  readonly reused: boolean
   readonly directory: string
+  readonly leafWorkDir: string
   readonly certPem: string
   readonly certPath: string
   readonly spkiSha256Base64: string
@@ -47,18 +61,26 @@ export interface EphemeralCa {
   readonly validUntilIso: string
   issueLeafCert(hosts: string[]): IssuedCert
   isDestroyed(): boolean
+  isSessionCleanedUp(): boolean
   destroy(): void
 }
 
-function buildCaConfig(directory: string, certsDir: string, certPath: string, caKeyPath: string, commonName: string): string {
+export interface PersistentCaOptions {
+  caDir?: string
+  rotate?: boolean
+  validityDays?: number
+  leafValidityMinutes?: number
+}
+
+function buildCaConfig(workDir: string, certsDir: string, certPath: string, caKeyPath: string, commonName: string): string {
   return [
     '[ ca ]', 'default_ca = CA_default',
     '[ CA_default ]',
-    `dir = ${directory}`,
-    `database = ${path.join(directory, 'index.txt')}`,
+    `dir = ${workDir}`,
+    `database = ${path.join(workDir, 'index.txt')}`,
     `new_certs_dir = ${certsDir}`,
     `certificate = ${certPath}`,
-    `serial = ${path.join(directory, 'serial')}`,
+    `serial = ${path.join(workDir, 'serial')}`,
     `private_key = ${caKeyPath}`,
     'default_md = sha256', 'policy = policy_any', 'copy_extensions = copy',
     '[ policy_any ]', 'commonName = supplied',
@@ -70,9 +92,35 @@ function buildCaConfig(directory: string, certsDir: string, certPath: string, ca
   ].join('\n')
 }
 
+function initOpensslWorkDir(workDir: string): string {
+  const certsDir = path.join(workDir, 'newcerts')
+  mkdirSync(certsDir, { recursive: true })
+  writeFileSync(path.join(workDir, 'index.txt'), '')
+  writeFileSync(path.join(workDir, 'index.txt.attr'), 'unique_subject = no\n')
+  writeFileSync(path.join(workDir, 'serial'), '1000\n')
+  return certsDir
+}
+
+function shredFile(filePath: string): void {
+  try {
+    if (existsSync(filePath)) writeFileSync(filePath, randomBytes(2048))
+  } catch {
+    // best-effort overwrite before removal
+  }
+  rmSync(filePath, { force: true })
+}
+
+function bestEffortChmod(filePath: string, mode: number): void {
+  try {
+    chmodSync(filePath, mode)
+  } catch {
+    // ignore on platforms/filesystems without POSIX mode bits
+  }
+}
+
 function issueLeafWithOpenssl(
   openssl: string,
-  directory: string,
+  workDir: string,
   baseCnf: string,
   startDate: string,
   endDate: string,
@@ -82,10 +130,10 @@ function issueLeafWithOpenssl(
   const sanParts = uniqueHosts.map((h) => (net.isIP(h) ? `IP:${h}` : `DNS:${h}`))
   const leafKeyPair = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const leafKeyPem = leafKeyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
-  const leafKeyPath = path.join(directory, `leaf-${leafId}.key.pem`)
-  const leafCsrPath = path.join(directory, `leaf-${leafId}.csr.pem`)
-  const leafCertPath = path.join(directory, `leaf-${leafId}.cert.pem`)
-  const leafExtPath = path.join(directory, `leaf-${leafId}.ext.cnf`)
+  const leafKeyPath = path.join(workDir, `leaf-${leafId}.key.pem`)
+  const leafCsrPath = path.join(workDir, `leaf-${leafId}.csr.pem`)
+  const leafCertPath = path.join(workDir, `leaf-${leafId}.cert.pem`)
+  const leafExtPath = path.join(workDir, `leaf-${leafId}.ext.cnf`)
   writeFileSync(leafKeyPath, leafKeyPem, { mode: 0o600 })
   writeFileSync(leafExtPath, [
     baseCnf,
@@ -111,43 +159,81 @@ function issueLeafWithOpenssl(
   }
 }
 
-export function createEphemeralCa(commonName: string, validityMinutes = 15): EphemeralCa {
-  const openssl = resolveOpenssl()
-  const directory = mkdtempSync(path.join(tmpdir(), 'mcp-http-ca-'))
-  const certsDir = path.join(directory, 'newcerts')
-  mkdirSync(certsDir)
-  writeFileSync(path.join(directory, 'index.txt'), '')
-  writeFileSync(path.join(directory, 'index.txt.attr'), 'unique_subject = no\n')
-  writeFileSync(path.join(directory, 'serial'), '1000\n')
-
-  const now = Date.now()
-  const validFrom = new Date(now - 5 * 60 * 1000)
-  const validUntil = new Date(now + validityMinutes * 60 * 1000)
-  const startDate = asn1UtcTime(validFrom)
-  const endDate = asn1UtcTime(validUntil)
-
+function mintRootCaFiles(
+  openssl: string,
+  workDir: string,
+  baseCnf: string,
+  caKeyPath: string,
+  certPath: string,
+  commonName: string,
+  validFrom: Date,
+  validUntil: Date
+): string {
   const caKeyPair = generateKeyPairSync('rsa', { modulusLength: 2048 })
-  const caKeyPath = path.join(directory, 'ca.key.pem')
-  const caCsrPath = path.join(directory, 'ca.csr.pem')
-  const certPath = path.join(directory, 'ca.cert.pem')
+  const caCsrPath = path.join(workDir, 'ca.csr.pem')
+  const cnfPath = path.join(workDir, 'ca.cnf')
   writeFileSync(caKeyPath, caKeyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), { mode: 0o600 })
-
-  const baseCnf = buildCaConfig(directory, certsDir, certPath, caKeyPath, commonName)
-  const cnfPath = path.join(directory, 'ca.cnf')
+  bestEffortChmod(caKeyPath, 0o600)
   writeFileSync(cnfPath, baseCnf)
   execFileSync(openssl, ['req', '-new', '-key', caKeyPath, '-subj', `/CN=${commonName}`, '-out', caCsrPath], { timeout: 15_000, stdio: 'pipe' })
   execFileSync(openssl, [
     'ca', '-batch', '-config', cnfPath, '-selfsign', '-extensions', 'v3_ca',
-    '-startdate', startDate, '-enddate', endDate, '-notext', '-in', caCsrPath, '-out', certPath
+    '-startdate', asn1UtcTime(validFrom), '-enddate', asn1UtcTime(validUntil), '-notext', '-in', caCsrPath, '-out', certPath
   ], { timeout: 15_000, stdio: 'pipe' })
+  bestEffortChmod(certPath, 0o644)
+  return readFileSync(certPath, 'utf8')
+}
 
-  const certPem = readFileSync(certPath, 'utf8')
-  const spkiSha256Base64 = computeSpkiSha256Base64(certPem)
-  const certSha256Hex = createHash('sha256').update(new X509Certificate(certPem).raw).digest('hex')
+interface LoadedCa {
+  certPem: string
+  validFrom: Date
+  validUntil: Date
+}
+
+function tryLoadValidPersistentCa(caDir: string, caKeyPath: string, certPath: string): LoadedCa | null {
+  if (!existsSync(caKeyPath) || !existsSync(certPath)) return null
+  bestEffortChmod(caDir, 0o700)
+  bestEffortChmod(caKeyPath, 0o600)
+  try {
+    const certPem = readFileSync(certPath, 'utf8')
+    const keyPem = readFileSync(caKeyPath, 'utf8')
+    const x509 = new X509Certificate(certPem)
+    const validFrom = new Date(x509.validFrom)
+    const validUntil = new Date(x509.validTo)
+    if (!Number.isFinite(validUntil.getTime()) || validUntil.getTime() - Date.now() <= PERSISTENT_MIN_REMAINING_MS) {
+      return null
+    }
+    const certPubDer = x509.publicKey.export({ type: 'spki', format: 'der' })
+    const keyPubDer = createPublicKey(createPrivateKey(keyPem)).export({ type: 'spki', format: 'der' })
+    if (!certPubDer.equals(keyPubDer)) return null
+    return { certPem, validFrom, validUntil }
+  } catch {
+    return null
+  }
+}
+
+interface BuildHandleOptions {
+  mode: HttpTraceCaMode
+  reused: boolean
+  openssl: string
+  directory: string
+  leafWorkDir: string
+  caKeyPath: string
+  certPath: string
+  certPem: string
+  baseCnf: string
+  validFrom: Date
+  validUntil: Date
+  leafValidityMinutes: number
+}
+
+function buildCaHandle(opts: BuildHandleOptions): EphemeralCa {
+  const spkiSha256Base64 = computeSpkiSha256Base64(opts.certPem)
+  const certSha256Hex = createHash('sha256').update(new X509Certificate(opts.certPem).raw).digest('hex')
   const leafCache = new Map<string, IssuedCert>()
   let leafCounter = 0
   let issuanceStopped = false
-  let directoryRemoved = false
+  let workDirRemoved = false
 
   function issueLeafCert(hosts: string[]): IssuedCert {
     if (issuanceStopped) throw new Error('CA_DESTROYED')
@@ -155,7 +241,13 @@ export function createEphemeralCa(commonName: string, validityMinutes = 15): Eph
     const key = unique.join(',')
     const cached = leafCache.get(key)
     if (cached) return cached
-    const issued = issueLeafWithOpenssl(openssl, directory, baseCnf, startDate, endDate, unique, ++leafCounter)
+    const now = Date.now()
+    const leafStart = new Date(Math.max(opts.validFrom.getTime(), now - 5 * 60 * 1000))
+    const leafEnd = new Date(Math.min(opts.validUntil.getTime(), now + opts.leafValidityMinutes * 60 * 1000))
+    const issued = issueLeafWithOpenssl(
+      opts.openssl, opts.leafWorkDir, opts.baseCnf,
+      asn1UtcTime(leafStart), asn1UtcTime(leafEnd), unique, ++leafCounter
+    )
     leafCache.set(key, issued)
     return issued
   }
@@ -163,22 +255,90 @@ export function createEphemeralCa(commonName: string, validityMinutes = 15): Eph
   function destroy(): void {
     issuanceStopped = true
     leafCache.clear()
-    if (directoryRemoved) return
-    try {
-      if (existsSync(caKeyPath)) writeFileSync(caKeyPath, randomBytes(2048))
-    } catch {
-      // best-effort overwrite before directory removal
+    if (workDirRemoved) return
+    if (opts.mode === 'ephemeral') {
+      shredFile(opts.caKeyPath)
     }
-    rmSync(directory, { recursive: true, force: true })
-    directoryRemoved = !existsSync(directory)
+    rmSync(opts.leafWorkDir, { recursive: true, force: true })
+    workDirRemoved = !existsSync(opts.leafWorkDir)
   }
 
   return {
-    directory, certPem, certPath, spkiSha256Base64, certSha256Hex,
-    validFromIso: validFrom.toISOString(),
-    validUntilIso: validUntil.toISOString(),
+    mode: opts.mode,
+    reused: opts.reused,
+    directory: opts.directory,
+    leafWorkDir: opts.leafWorkDir,
+    certPem: opts.certPem,
+    certPath: opts.certPath,
+    spkiSha256Base64,
+    certSha256Hex,
+    validFromIso: opts.validFrom.toISOString(),
+    validUntilIso: opts.validUntil.toISOString(),
     issueLeafCert,
-    isDestroyed: () => issuanceStopped && directoryRemoved,
+    isDestroyed: () => opts.mode === 'ephemeral' && issuanceStopped && workDirRemoved,
+    isSessionCleanedUp: () => issuanceStopped && workDirRemoved,
     destroy
+  }
+}
+
+export function createEphemeralCa(commonName: string, validityMinutes: number = HTTP_TRACE_DEFAULTS.caValidityMinutes): EphemeralCa {
+  const openssl = resolveOpenssl()
+  const directory = mkdtempSync(path.join(tmpdir(), 'mcp-http-ca-'))
+  try {
+    const certsDir = initOpensslWorkDir(directory)
+    const now = Date.now()
+    const validFrom = new Date(now - 5 * 60 * 1000)
+    const validUntil = new Date(now + validityMinutes * 60 * 1000)
+    const caKeyPath = path.join(directory, 'ca.key.pem')
+    const certPath = path.join(directory, 'ca.cert.pem')
+    const baseCnf = buildCaConfig(directory, certsDir, certPath, caKeyPath, commonName)
+    const certPem = mintRootCaFiles(openssl, directory, baseCnf, caKeyPath, certPath, commonName, validFrom, validUntil)
+    return buildCaHandle({
+      mode: 'ephemeral', reused: false, openssl, directory, leafWorkDir: directory,
+      caKeyPath, certPath, certPem, baseCnf, validFrom, validUntil, leafValidityMinutes: validityMinutes
+    })
+  } catch (err) {
+    rmSync(directory, { recursive: true, force: true })
+    throw err
+  }
+}
+
+export function createOrLoadPersistentCa(options: PersistentCaOptions = {}): EphemeralCa {
+  const openssl = resolveOpenssl()
+  const caDir = resolvePersistentCaDir(options.caDir)
+  mkdirSync(caDir, { recursive: true, mode: 0o700 })
+  bestEffortChmod(caDir, 0o700)
+
+  const leafWorkDir = mkdtempSync(path.join(tmpdir(), 'mcp-http-leaf-'))
+  try {
+    const certsDir = initOpensslWorkDir(leafWorkDir)
+    const caKeyPath = path.join(caDir, 'ca.key.pem')
+    const certPath = path.join(caDir, 'ca.cert.pem')
+    const baseCnf = buildCaConfig(leafWorkDir, certsDir, certPath, caKeyPath, PERSISTENT_CA_COMMON_NAME)
+    const leafValidityMinutes = options.leafValidityMinutes ?? HTTP_TRACE_DEFAULTS.caValidityMinutes
+
+    const loaded = options.rotate ? null : tryLoadValidPersistentCa(caDir, caKeyPath, certPath)
+    if (loaded) {
+      return buildCaHandle({
+        mode: 'persistent', reused: true, openssl, directory: caDir, leafWorkDir,
+        caKeyPath, certPath, certPem: loaded.certPem, baseCnf,
+        validFrom: loaded.validFrom, validUntil: loaded.validUntil, leafValidityMinutes
+      })
+    }
+
+    shredFile(caKeyPath)
+    rmSync(certPath, { force: true })
+    const validityDays = options.validityDays ?? HTTP_TRACE_DEFAULTS.persistentCaValidityDays
+    const now = Date.now()
+    const validFrom = new Date(now - 5 * 60 * 1000)
+    const validUntil = new Date(now + validityDays * 24 * 60 * 60 * 1000)
+    const certPem = mintRootCaFiles(openssl, leafWorkDir, baseCnf, caKeyPath, certPath, PERSISTENT_CA_COMMON_NAME, validFrom, validUntil)
+    return buildCaHandle({
+      mode: 'persistent', reused: false, openssl, directory: caDir, leafWorkDir,
+      caKeyPath, certPath, certPem, baseCnf, validFrom, validUntil, leafValidityMinutes
+    })
+  } catch (err) {
+    rmSync(leafWorkDir, { recursive: true, force: true })
+    throw err
   }
 }

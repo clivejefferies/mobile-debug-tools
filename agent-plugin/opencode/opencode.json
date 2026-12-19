@@ -6,7 +6,7 @@
       "command": [
         "npx",
         "--yes",
-        "mobile-debug-mcp@0.40.0",
+        "mobile-debug-mcp@0.40.1",
         "server"
       ],
       "enabled": true

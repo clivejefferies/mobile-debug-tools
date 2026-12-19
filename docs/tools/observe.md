@@ -370,19 +370,21 @@ provide real request/response status codes, timings, and optional bounded header
 - **`start_http_trace`**:
   - `platform`: `"android"` | `"ios"` (required)
   - `mode`: `"proxy"` (default) | `"instrumentation"`
+  - `caMode`: `"persistent"` | `"ephemeral"` (proxy mode only; defaults to `"persistent"` on Android for one-time debug CA setup and `"ephemeral"` on iOS Simulator)
+  - `rotateCa`: optional boolean (default `false`); when `true` with `mode: "proxy"` and `caMode: "persistent"`, shreds and regenerates the persistent local dev CA before starting
   - `deviceId`: optional explicit serial / UDID
   - `appId`: required when `mode` is `"instrumentation"`
   - `sessionId`: optional explicit session ID (defaults to generated UUID)
   - `includeHeaders` / `includeBodies`: optional booleans (default `false`)
   - `maxEvents` (`1..500`, default `200`), `maxBodyBytes` (`256..16384`, default `4096`), `maxHeaders` (`1..64`, default `32`)
 - **`get_http_trace`**: `sessionId` (required), optional `limit`, `urlContains`, `method`, `statusClass` (`2xx` | `3xx` | `4xx` | `5xx` | `error`), and `actionRef`.
-- **`stop_http_trace`**: `sessionId` (required, idempotent). Closes sockets, restores Android `http_proxy` to `:0`, removes only its owned `adb reverse` port, stops instrumentation log streams, and shreds ephemeral CA private keys.
+- **`stop_http_trace`**: `sessionId` (required, idempotent). Closes sockets, restores Android `http_proxy` to `:0`, removes only its owned `adb reverse` port, stops instrumentation log streams, removes per-session leaf cert temp directories, and shreds ephemeral CA private keys (persistent local dev CAs remain on disk with `cleanup.ca_destroyed: false` and no warning).
 
 ### Safety and platform boundaries
 - Server-side redaction replaces known credential keys (camelCase/snake_case tokens, API keys, secrets, passwords, cookies, session IDs), Bearer values, JWTs, URL query/fragment secrets, and truncated JSON secret prefixes with `[REDACTED]` before storage; still inspect and protect captured trace output rather than assuming every custom secret format is caught.
 - In `mode: "instrumentation"`, Android debug builds must log at `INFO` level under tag `MCPHttp` (`Log.i("MCPHttp", "MCP_HTTP_INSTRUMENTATION " + json)`) with matching `appId`; iOS Simulator debug builds must include `appId` in the subsystem or message. Because instrumentation writes to OS logs before the server reads them, **omit or redact sensitive fields in app code before logging**.
-- Pre-existing Android `http_proxy` values are never overwritten (`USER_PROXY_ACTIVE`), and `adb reverse --no-rebind` prevents overwriting existing reverse mappings.
+- Pre-existing Android `http_proxy` values are never overwritten (`USER_PROXY_ACTIVE`), and `adb reverse --no-rebind` prevents overwriting existing reverse mappings. If the target Android app was already running before `start_http_trace`, restart it (`restart_app`) so existing HTTP connection pools pick up the proxy.
 - If `stop_http_trace` reports `cleanup.warnings` (for example after an ADB disconnect), inspect the individual warnings and `cleanup.proxy_restored`: reconnect the device and call `stop_http_trace` again (incomplete cleanup is retained for retry and shutdown). Only manually run `adb shell settings put global http_proxy :0` if a `proxy`-mode trace owned the device proxy and `cleanup.proxy_restored` is `false` (do not reset the proxy for instrumentation stream warnings).
-- macOS system-wide proxy (`networksetup`) is never modified and `simctl keychain reset` is never run automatically. Each proxy session mints a fresh 15-minute ephemeral CA.
+- macOS system-wide proxy (`networksetup`) is never modified and `simctl keychain reset` is never run automatically. iOS Simulator defaults to a 15-minute ephemeral CA; Android defaults to a reusable 90-day local dev CA in `~/.mobile-debug-mcp/dev-ca/` (`0700` dir, `0600` private key; leaf certs remain 15-minute; override path with `MOBILE_DEBUG_MCP_CA_DIR`, rotate with `rotateCa: true`).
 - Certificate-pinned and release (`debuggable=false`) builds fail closed under `proxy` mode; use `mode: "instrumentation"` for pinned apps and physical Android devices.
 - Physical iOS devices return `UNSUPPORTED_PLATFORM` for both `proxy` and `instrumentation` modes.

@@ -78,8 +78,12 @@ export function createDefaultHttpTraceDeps(
     spawnStream(command, args) {
       return spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     },
-    startProxy(session) {
-      return startEmbeddedHttpProxy({ session })
+    startProxy(session, options) {
+      return startEmbeddedHttpProxy({
+        session,
+        caMode: options?.caMode,
+        rotateCa: options?.rotateCa
+      })
     },
     resolveActionRef: resolveActionWindow
   }
@@ -232,7 +236,7 @@ export class HttpTraceManager {
           return this.fail('USER_PROXY_ACTIVE', `Refusing to overwrite existing Android http_proxy="${currentProxy}" on ${rec.deviceId}`, rec.platform, rec.mode)
         }
       }
-      const proxy = await this.deps.startProxy(rec.session)
+      const proxy = await this.deps.startProxy(rec.session, { caMode: rec.caMode, rotateCa: rec.rotateCa })
       rec.proxy = proxy
       rec.proxyPort = proxy.port
       if (rec.platform === 'android') {
