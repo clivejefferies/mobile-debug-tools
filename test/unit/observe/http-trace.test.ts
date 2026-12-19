@@ -86,7 +86,7 @@ function testRedactionEdgeCasesAndFiltering(): void {
     assert.ok(!formBody.preview?.includes(s), `form secret leaked: ${s}`)
   }
 
-  // Long JSON secret cut before closing quote inside inspection window
+  // Long JSON secret cut before closing quote + non-string scalar secret in partial JSON
   const longPwd = 'P'.repeat(600)
   const cutJson = sanitizeBody(
     Buffer.from(`{"password":"${longPwd}","after":"x"}`),
@@ -94,6 +94,13 @@ function testRedactionEdgeCasesAndFiltering(): void {
     256
   )
   assert.ok(!cutJson.preview?.includes('PPPPPPPP'), `Truncated JSON password prefix leaked: ${cutJson.preview}`)
+
+  const scalarCutJson = sanitizeBody(
+    Buffer.from(`{"password":123456,"padding":"${'A'.repeat(600)}"}`),
+    'application/json',
+    256
+  )
+  assert.ok(!scalarCutJson.preview?.includes('123456'), `Non-string partial JSON secret leaked: ${scalarCutJson.preview}`)
 
   // Multi-byte UTF-8 truncation must stay <= maxBodyBytes without broken surrogate/replacement expansion
   const emojiText = '😀'.repeat(100) // 400 UTF-8 bytes
@@ -134,6 +141,31 @@ function testRedactionEdgeCasesAndFiltering(): void {
   assert.equal(evt.appId, null)
   assert.equal(evt.pid, null)
   assert.ok(!evt.errorDetail?.includes('err-secret-99'))
+
+  // URL-bearing headers (e.g. Location, Referer) must redact query/fragment credentials
+  const hdrRes = unattrSession.record({
+    method: 'GET',
+    url: 'https://api.example.com/start',
+    statusCode: 302,
+    startedAtMs: 1100,
+    completedAtMs: 1110,
+    responseHeaders: { Location: 'https://example.test/callback?code=opaque-code-77#access_token=frag-88' }
+  })
+  assert.ok(!hdrRes.responseHeaders?.location?.includes('opaque-code-77'))
+  assert.ok(!hdrRes.responseHeaders?.location?.includes('frag-88'))
+
+  // IPv6 URL credentials inside errorDetail must stay intact and redact password
+  const ipv6Err = unattrSession.record({
+    method: 'GET',
+    url: 'https://[::1]/orders',
+    statusCode: null,
+    networkError: 'upstream_connection_error',
+    errorDetail: 'Failed calling https://alice:ipv6-secret-pwd@[::1]/orders?token=ipv6-q-secret',
+    startedAtMs: 1200,
+    completedAtMs: 1210
+  })
+  assert.ok(!ipv6Err.errorDetail?.includes('ipv6-secret-pwd'))
+  assert.ok(!ipv6Err.errorDetail?.includes('ipv6-q-secret'))
 }
 
 async function testManagerGuardsRetriesAndScoping(): Promise<void> {

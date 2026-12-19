@@ -48,7 +48,7 @@ export function buildSetupGuidance(
             'Omit or redact credentials before logging because Android logcat stores lines before the MCP server reads them.'
           ]
         : [
-            'Emit NSLog/os_log lines containing "MCP_HTTP_INSTRUMENTATION " and the target appId in subsystem or JSON payload.',
+            'Emit NSLog/os_log lines containing "MCP_HTTP_INSTRUMENTATION " with JSON including `"appId"` matching the target bundle ID.',
             'Omit or redact credentials before logging because iOS Unified Logging stores lines before the MCP server reads them.'
           ],
       snippets: platform === 'android'

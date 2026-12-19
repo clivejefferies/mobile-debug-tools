@@ -225,6 +225,13 @@ function wireClientStream(
   req.on('data', (chunk: Buffer) => { reqCapture.push(chunk); if (!upstreamReq.destroyed) upstreamReq.write(chunk) })
   req.on('end', () => { if (!upstreamReq.writableEnded) upstreamReq.end() })
   req.on('aborted', () => { state.activeUpstream.delete(upstreamReq); upstreamReq.destroy(); finishRecord('client_request_aborted', 'Client aborted request') })
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      state.activeUpstream.delete(upstreamReq)
+      upstreamReq.destroy()
+      finishRecord('client_response_closed', 'Client closed connection before response completed')
+    }
+  })
 }
 
 function forwardRequest(

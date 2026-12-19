@@ -104,11 +104,14 @@ async function runSmoke() {
             assert.equal(stopRes.cleanup.warnings.length, 0)
           }
         } finally {
-          if (installed) {
-            const uninst = tryCmd(adb, ['-s', androidDevice, 'uninstall', httpInspectionAppId])
-            assert.equal(uninst.ok, true, `Android fixture uninstall failed: ${uninst.stderr}`)
+          try {
+            if (installed) {
+              const uninst = tryCmd(adb, ['-s', androidDevice, 'uninstall', httpInspectionAppId])
+              assert.equal(uninst.ok, true, `Android fixture uninstall failed: ${uninst.stderr}`)
+            }
+          } finally {
+            rmSync(built.directory, { recursive: true, force: true })
           }
-          rmSync(built.directory, { recursive: true, force: true })
         }
         console.log('Android HTTP trace smoke (instrumentation via MCP): PASS')
       }
@@ -161,12 +164,15 @@ async function runSmoke() {
             assert.equal(stopRes.cleanup.warnings.length, 0)
           }
         } finally {
-          if (installed) {
-            tryCmd('xcrun', ['simctl', 'terminate', iosDevice, httpInspectionAppId])
-            const uninst = tryCmd('xcrun', ['simctl', 'uninstall', iosDevice, httpInspectionAppId])
-            assert.equal(uninst.ok, true, `iOS fixture uninstall failed: ${uninst.stderr}`)
+          try {
+            if (installed) {
+              tryCmd('xcrun', ['simctl', 'terminate', iosDevice, httpInspectionAppId])
+              const uninst = tryCmd('xcrun', ['simctl', 'uninstall', iosDevice, httpInspectionAppId])
+              assert.equal(uninst.ok, true, `iOS fixture uninstall failed: ${uninst.stderr}`)
+            }
+          } finally {
+            rmSync(built.directory, { recursive: true, force: true })
           }
-          rmSync(built.directory, { recursive: true, force: true })
         }
         console.log('iOS Simulator HTTP trace smoke (proxy via MCP): PASS')
       }

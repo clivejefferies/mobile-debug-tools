@@ -2,133 +2,35 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type {
   GetHttpTraceInput,
-  HttpAttributionMode,
   HttpTraceCleanupReport,
   HttpTraceFailureCode,
   HttpTraceMode,
   HttpTracePlatform,
-  HttpTraceSetupGuidance,
   StartHttpTraceInput
 } from '../../../contracts/http-trace.js'
 import { getAdbCmd } from '../../../utils/android/commands.js'
 import { getXcrunCmd } from '../../../utils/ios/utils.js'
-import { resolveActionWindow, type ActionRef, type EvidenceDevice } from '../../evidence.js'
+import { resolveActionWindow, type ActionRef } from '../../evidence.js'
 import { isOpensslAvailable } from './ca.js'
-import { startEmbeddedHttpProxy, type EmbeddedHttpProxy } from './proxy.js'
-import { HttpTraceSession, parseInstrumentationLine } from './session.js'
-import { buildSetupGuidance, buildTraceLimitations } from './setup.js'
+import {
+  attachActionRefStatus,
+  buildStartSuccessResult,
+  buildTraceRecord,
+  cleanupTraceRecord,
+  parsePidofOutput,
+  waitForStreamSpawn,
+  type HttpTraceManagerDeps,
+  type StartHttpTraceResult,
+  type TraceRecord
+} from './lifecycle.js'
+import { startEmbeddedHttpProxy } from './proxy.js'
+import { parseInstrumentationLine } from './session.js'
+import { buildSetupGuidance } from './setup.js'
 
-interface TraceRecord {
-  traceId: string
-  platform: HttpTracePlatform
-  deviceId: string
-  simulator: boolean
-  mode: HttpTraceMode
-  attribution: HttpAttributionMode
-  requestedAppId: string | null
-  session: HttpTraceSession
-  status: 'active' | 'stopped'
-  streamExited: boolean
-  ingesting: boolean
-  cleanupIncomplete: boolean
-  adbCmd: string
-  xcrunCmd: string
-  proxy: EmbeddedHttpProxy | null
-  proxyPort: number | null
-  reverseAdded: boolean
-  androidProxySet: boolean
-  streamProcess: ChildProcess | null
-  lastCleanup: HttpTraceCleanupReport | null
-}
-
-export interface HttpTraceManagerDeps {
-  resolveDevice(platform: HttpTracePlatform, deviceId?: string, appId?: string): Promise<{ id: string; platform: HttpTracePlatform; simulator: boolean }>
-  getAdbExecutable(): string
-  getXcrunExecutable(): string
-  execAdb(args: string[], deviceId: string, executable?: string): string
-  execSimctl(args: string[], executable?: string): string
-  resolveAndroidAppPids?(deviceId: string, appId: string, executable?: string): Set<number> | null
-  hasOpenssl(): boolean
-  spawnStream(command: string, args: string[]): ChildProcess
-  startProxy(session: HttpTraceSession): Promise<EmbeddedHttpProxy>
-  resolveActionRef?(ref: ActionRef, device: EvidenceDevice): ReturnType<typeof resolveActionWindow>
-}
-
-export interface StartHttpTraceResult {
-  success: boolean
-  failure_code?: HttpTraceFailureCode
-  error?: string
-  trace_id?: string
-  status?: 'active'
-  mode?: HttpTraceMode
-  attribution?: HttpAttributionMode
-  device?: { platform: HttpTracePlatform; id: string }
-  proxy?: { host: '127.0.0.1'; port: number; env_var: 'MCP_HTTP_PROXY' } | null
-  ca?: { cert_path: string; spki_sha256_base64: string; valid_until_iso: string; key_destroyed_on_stop: true } | null
-  cleanup?: HttpTraceCleanupReport
-  setup_guidance: HttpTraceSetupGuidance
-  limitations?: string[]
-}
+export type { HttpTraceManagerDeps, StartHttpTraceResult } from './lifecycle.js'
 
 const MAX_RETAINED_STOPPED = 20
 const THREADTIME_PID_RE = /^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s+/
-
-function parsePidofOutput(output: string): Set<number> {
-  const pids = new Set<number>()
-  for (const token of output.trim().split(/\s+/)) {
-    const num = Number(token)
-    if (Number.isInteger(num) && num > 0) pids.add(num)
-  }
-  return pids
-}
-
-function waitForStreamSpawn(proc: ChildProcess, timeoutMs = 5_000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let done = false
-    const timer = setTimeout(() => {
-      if (done) return
-      done = true
-      reject(new Error('Timed out waiting for instrumentation log stream to spawn'))
-    }, timeoutMs)
-    proc.once('spawn', () => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve()
-    })
-    proc.once('error', (err) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      reject(err)
-    })
-  })
-}
-
-function terminateChildProcess(proc: ChildProcess): Promise<boolean> {
-  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    let finished = false
-    const done = (ok: boolean) => {
-      if (finished) return
-      finished = true
-      clearTimeout(termTimer)
-      clearTimeout(killTimer)
-      resolve(ok)
-    }
-    proc.once('close', () => done(true))
-    proc.once('exit', () => done(true))
-    const sent = proc.kill('SIGTERM')
-    if (!sent && proc.exitCode === null) {
-      done(false)
-      return
-    }
-    const termTimer = setTimeout(() => {
-      try { proc.kill('SIGKILL') } catch { /* ignore */ }
-    }, 1_500)
-    const killTimer = setTimeout(() => done(false), 2_200)
-  })
-}
 
 export function createDefaultHttpTraceDeps(
   resolveDevice: HttpTraceManagerDeps['resolveDevice']
@@ -165,114 +67,21 @@ export function createDefaultHttpTraceDeps(
   }
 }
 
-function buildStartSuccessResult(rec: TraceRecord): StartHttpTraceResult {
-  return {
-    success: true,
-    trace_id: rec.traceId,
-    status: 'active',
-    mode: rec.mode,
-    attribution: rec.attribution,
-    device: { platform: rec.platform, id: rec.deviceId },
-    proxy: rec.proxyPort !== null ? { host: '127.0.0.1', port: rec.proxyPort, env_var: 'MCP_HTTP_PROXY' } : null,
-    ca: rec.proxy ? {
-      cert_path: rec.proxy.ca.certPath,
-      spki_sha256_base64: rec.proxy.ca.spkiSha256Base64,
-      valid_until_iso: rec.proxy.ca.validUntilIso,
-      key_destroyed_on_stop: true
-    } : null,
-    setup_guidance: buildSetupGuidance(rec.platform, rec.mode, rec.proxy?.ca.certPath, rec.proxyPort),
-    limitations: buildTraceLimitations(rec.platform, rec.mode)
-  }
-}
-
-function buildTraceRecord(
-  traceId: string,
-  resolved: { id: string; platform: HttpTracePlatform; simulator: boolean },
-  input: StartHttpTraceInput,
-  deps: HttpTraceManagerDeps
-): TraceRecord {
-  const attribution: HttpAttributionMode = input.mode === 'instrumentation'
-    ? 'app_instrumentation'
-    : resolved.platform === 'android' ? 'device_proxy_unattributed' : 'app_scoped_proxy'
-  const session = new HttpTraceSession({
-    sessionId: traceId, platform: resolved.platform, deviceId: resolved.id, attribution,
-    appId: input.appId ?? null, includeHeaders: input.includeHeaders, includeBodies: input.includeBodies,
-    maxHeaders: input.maxHeaders, maxBodyBytes: input.maxBodyBytes, maxEvents: input.maxEvents
-  })
-  return {
-    traceId, platform: resolved.platform, deviceId: resolved.id, simulator: resolved.simulator,
-    mode: input.mode, attribution, requestedAppId: input.appId ?? null, session,
-    status: 'active', streamExited: false, ingesting: true, cleanupIncomplete: false,
-    adbCmd: deps.getAdbExecutable(), xcrunCmd: deps.getXcrunExecutable(),
-    proxy: null, proxyPort: null, reverseAdded: false, androidProxySet: false,
-    streamProcess: null, lastCleanup: null
-  }
-}
-
-async function cleanupTraceRecord(rec: TraceRecord, deps: HttpTraceManagerDeps): Promise<HttpTraceCleanupReport> {
-  rec.ingesting = false
-  const warnings: string[] = []
-  let proxyRestored = rec.platform !== 'android' || !rec.androidProxySet
-  let reverseRemoved = !rec.reverseAdded
-  let caDestroyed = !rec.proxy
-  let streamStopped = !rec.streamProcess
-
-  if (rec.androidProxySet) {
-    try {
-      deps.execAdb(['shell', 'settings', 'put', 'global', 'http_proxy', ':0'], rec.deviceId, rec.adbCmd)
-      rec.androidProxySet = false
-      proxyRestored = true
-    } catch (err) {
-      warnings.push(`Failed to restore Android http_proxy: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  if (rec.reverseAdded && rec.proxyPort !== null) {
-    try {
-      deps.execAdb(['reverse', '--remove', `tcp:${rec.proxyPort}`], rec.deviceId, rec.adbCmd)
-      rec.reverseAdded = false
-      reverseRemoved = true
-    } catch (err) {
-      warnings.push(`Failed to remove adb reverse port ${rec.proxyPort}: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  if (rec.proxy) {
-    try {
-      await rec.proxy.close()
-      caDestroyed = rec.proxy.ca.isDestroyed()
-      rec.proxy = null
-    } catch (err) {
-      warnings.push(`Failed to close proxy: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  if (rec.streamProcess) {
-    const exited = await terminateChildProcess(rec.streamProcess)
-    if (exited) { rec.streamProcess = null; streamStopped = true }
-    else warnings.push('Instrumentation log stream process did not exit within cleanup timeout')
-  }
-  return { proxy_restored: proxyRestored, reverse_removed: reverseRemoved, ca_destroyed: caDestroyed, stream_stopped: streamStopped, warnings }
-}
-
-function attachActionRefStatus(rec: TraceRecord, actionRef: ActionRef, resolver: typeof resolveActionWindow) {
-  const resolvedRef = resolver(actionRef, { platform: rec.platform, id: rec.deviceId })
-  if (resolvedRef.status === 'explicit' && resolvedRef.startedAtMs !== null && resolvedRef.endedAtMs !== null) {
-    rec.session.associateActionWindow(resolvedRef.sessionId, resolvedRef.actionId, resolvedRef.startedAtMs, resolvedRef.endedAtMs)
-    return {
-      status: 'explicit' as const, sessionId: actionRef.sessionId, actionId: actionRef.actionId,
-      event_time_comparable: false as const, causality_note: 'Temporal association does not prove causal ownership.'
-    }
-  }
-  return {
-    status: 'unavailable' as const,
-    reason: resolvedRef.status === 'unavailable' ? resolvedRef.reason : 'DISPATCH_WINDOW_UNAVAILABLE',
-    sessionId: actionRef.sessionId, actionId: actionRef.actionId,
-    event_time_comparable: false as const, causality_note: 'Temporal association does not prove causal ownership.'
-  }
-}
-
 export class HttpTraceManager {
   private readonly records = new Map<string, TraceRecord>()
   private readonly pendingSessions = new Set<string>()
   private readonly pendingProxyDevices = new Set<string>()
+  private readonly inFlightStarts = new Set<Promise<StartHttpTraceResult>>()
+  private readonly inFlightStops = new Map<string, Promise<{
+    success: boolean
+    trace_id: string
+    status: 'stopped' | 'not_found'
+    event_count?: number
+    dropped_events?: number
+    tls_handshake_failures?: number
+    cleanup?: HttpTraceCleanupReport
+  }>>()
+  private shuttingDown = false
   private readonly deps: HttpTraceManagerDeps
 
   constructor(deps: HttpTraceManagerDeps) {
@@ -347,13 +156,8 @@ export class HttpTraceManager {
       return this.fail('START_FAILED', err instanceof Error ? err.message : String(err), rec.platform, rec.mode)
     }
     rec.streamProcess = proc
-    proc.on('error', () => {
-      rec.streamExited = true
-      rec.ingesting = false
-    })
-    proc.on('close', () => {
-      if (rec.status === 'active') rec.streamExited = true
-    })
+    proc.on('error', () => { rec.streamExited = true; rec.ingesting = false })
+    proc.on('close', () => { if (rec.status === 'active') rec.streamExited = true })
 
     let buffer = ''
     proc.stdout?.on('data', (chunk: Buffer) => {
@@ -384,18 +188,18 @@ export class HttpTraceManager {
       if (rec.platform === 'android') {
         const currentProxy = this.deps.execAdb(['shell', 'settings', 'get', 'global', 'http_proxy'], rec.deviceId, rec.adbCmd)
         if (currentProxy !== 'null' && currentProxy !== '' && currentProxy !== ':0') {
-          return this.fail(
-            'USER_PROXY_ACTIVE',
-            `Refusing to overwrite existing Android http_proxy="${currentProxy}" on ${rec.deviceId}`,
-            rec.platform,
-            rec.mode
-          )
+          return this.fail('USER_PROXY_ACTIVE', `Refusing to overwrite existing Android http_proxy="${currentProxy}" on ${rec.deviceId}`, rec.platform, rec.mode)
         }
       }
       const proxy = await this.deps.startProxy(rec.session)
       rec.proxy = proxy
       rec.proxyPort = proxy.port
       if (rec.platform === 'android') {
+        const rechecked = this.deps.execAdb(['shell', 'settings', 'get', 'global', 'http_proxy'], rec.deviceId, rec.adbCmd)
+        if (rechecked !== 'null' && rechecked !== '' && rechecked !== ':0') {
+          const cleanup = await cleanupTraceRecord(rec, this.deps)
+          return this.fail('USER_PROXY_ACTIVE', `Refusing to overwrite existing Android http_proxy="${rechecked}" on ${rec.deviceId}`, rec.platform, rec.mode, cleanup)
+        }
         this.deps.execAdb(['reverse', '--no-rebind', `tcp:${proxy.port}`, `tcp:${proxy.port}`], rec.deviceId, rec.adbCmd)
         rec.reverseAdded = true
         this.deps.execAdb(['shell', 'settings', 'put', 'global', 'http_proxy', `127.0.0.1:${proxy.port}`], rec.deviceId, rec.adbCmd)
@@ -439,6 +243,19 @@ export class HttpTraceManager {
   }
 
   async start(input: StartHttpTraceInput): Promise<StartHttpTraceResult> {
+    if (this.shuttingDown) {
+      return this.fail('START_FAILED', 'HTTP trace manager is shutting down', input.platform, input.mode)
+    }
+    const startPromise = this.runStart(input)
+    this.inFlightStarts.add(startPromise)
+    try {
+      return await startPromise
+    } finally {
+      this.inFlightStarts.delete(startPromise)
+    }
+  }
+
+  private async runStart(input: StartHttpTraceInput): Promise<StartHttpTraceResult> {
     const resolved = await this.deps.resolveDevice(input.platform, input.deviceId, input.appId)
     const traceId = input.sessionId ?? randomUUID()
     const conflictErr = this.checkStartConflicts(traceId, resolved, input.mode)
@@ -492,34 +309,48 @@ export class HttpTraceManager {
   }
 
   async stop(sessionId: string) {
+    const existingStop = this.inFlightStops.get(sessionId)
+    if (existingStop) return existingStop
     const rec = this.records.get(sessionId)
     if (!rec) {
       return { success: false, trace_id: sessionId, status: 'not_found' as const }
     }
-    const alreadyClean = rec.status === 'stopped' && !rec.cleanupIncomplete && rec.lastCleanup !== null
-    const cleanup = alreadyClean ? rec.lastCleanup! : await cleanupTraceRecord(rec, this.deps)
-    rec.status = 'stopped'
-    rec.cleanupIncomplete = cleanup.warnings.length > 0
-    rec.lastCleanup = cleanup
-    const q = rec.session.query()
-    this.pruneStopped()
-    return {
-      success: cleanup.warnings.length === 0,
-      trace_id: rec.traceId,
-      status: 'stopped' as const,
-      event_count: q.eventCount,
-      dropped_events: q.droppedEvents,
-      tls_handshake_failures: q.tlsHandshakeFailures,
-      cleanup
+    const stopPromise = (async () => {
+      const alreadyClean = rec.status === 'stopped' && !rec.cleanupIncomplete && rec.lastCleanup !== null
+      const cleanup = alreadyClean ? rec.lastCleanup! : await cleanupTraceRecord(rec, this.deps)
+      rec.status = 'stopped'
+      rec.cleanupIncomplete = cleanup.warnings.length > 0
+      rec.lastCleanup = cleanup
+      const q = rec.session.query()
+      this.pruneStopped()
+      return {
+        success: cleanup.warnings.length === 0,
+        trace_id: rec.traceId,
+        status: 'stopped' as const,
+        event_count: q.eventCount,
+        dropped_events: q.droppedEvents,
+        tls_handshake_failures: q.tlsHandshakeFailures,
+        cleanup
+      }
+    })()
+    this.inFlightStops.set(sessionId, stopPromise)
+    try {
+      return await stopPromise
+    } finally {
+      this.inFlightStops.delete(sessionId)
     }
   }
 
   async shutdown(): Promise<Array<{ trace_id: string; warnings: string[] }>> {
+    this.shuttingDown = true
+    if (this.inFlightStarts.size > 0) {
+      await Promise.allSettled([...this.inFlightStarts])
+    }
     const incomplete: Array<{ trace_id: string; warnings: string[] }> = []
     for (const rec of this.records.values()) {
       if (rec.status !== 'active' && !rec.cleanupIncomplete) continue
       const result = await this.stop(rec.traceId)
-      if (result.status === 'stopped' && result.cleanup.warnings.length > 0) {
+      if (result.status === 'stopped' && result.cleanup && result.cleanup.warnings.length > 0) {
         incomplete.push({ trace_id: rec.traceId, warnings: result.cleanup.warnings })
       }
     }

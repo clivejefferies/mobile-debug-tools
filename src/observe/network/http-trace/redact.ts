@@ -10,8 +10,9 @@ const SENSITIVE_NORMALIZED_KEYS = new Set([
 const BEARER_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g
 const BINARY_CONTENT_RE = /^(?:application\/(?:octet-stream|pdf|zip|gzip|x-gzip|protobuf|x-protobuf|grpc)|image\/|audio\/|video\/|font\/)/i
-const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>)\]]+/gi
+const URL_IN_TEXT_RE = /https?:\/\/[^\s"'<>)]+/gi
 const JSON_STRING_PAIR_RE = /("([^"\\]+)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)("|$)/g
+const JSON_SCALAR_PAIR_RE = /("([^"\\]+)"\s*:\s*)(?!["{\[])([^,\s}\]]+)/g
 const KV_PAIR_RE = /(^|[?&#\s])([^=&#\s]+)=([^&#\s]*)/g
 
 export function isSensitiveKey(rawKey: string): boolean {
@@ -86,7 +87,12 @@ export function redactHeaders(
   for (const [rawKey, rawVal] of entries.slice(0, maxHeaders)) {
     const key = rawKey.toLowerCase()
     const joined = Array.isArray(rawVal) ? rawVal.join(', ') : String(rawVal)
-    out[key] = isSensitiveKey(key) ? '[REDACTED]' : redactInlineSecrets(joined)
+    if (isSensitiveKey(key)) {
+      out[key] = '[REDACTED]'
+    } else {
+      const withSafeUrls = joined.replace(URL_IN_TEXT_RE, (match) => redactUrl(match))
+      out[key] = redactInlineSecrets(withSafeUrls)
+    }
   }
   return { headers: out, truncated }
 }
@@ -104,10 +110,15 @@ function redactJsonValue(value: unknown): unknown {
 }
 
 function redactPartialJsonSecrets(text: string): string {
-  return text.replace(JSON_STRING_PAIR_RE, (full, prefix: string, key: string, _val: string, closing: string) => {
-    if (!isSensitiveKey(key)) return full
-    return `${prefix}[REDACTED]${closing}`
-  })
+  return text
+    .replace(JSON_STRING_PAIR_RE, (full, prefix: string, key: string, _val: string, closing: string) => {
+      if (!isSensitiveKey(key)) return full
+      return `${prefix}[REDACTED]${closing}`
+    })
+    .replace(JSON_SCALAR_PAIR_RE, (full, prefix: string, key: string) => {
+      if (!isSensitiveKey(key)) return full
+      return `${prefix}"[REDACTED]"`
+    })
 }
 
 export function truncateUtf8Bytes(text: string, maxBytes: number): { text: string; truncated: boolean } {
