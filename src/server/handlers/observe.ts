@@ -2,6 +2,13 @@
 
 import { ToolsObserve } from '../../observe/index.js'
 import { validateDiagnosticLogsOptions } from '../../contracts/diagnostic-logs.js'
+import {
+  validateGetHttpTraceInput,
+  validateStartHttpTraceInput,
+  validateStopHttpTraceInput
+} from '../../contracts/http-trace.js'
+import { httpTraces } from '../../observe/network/http-trace/index.js'
+import { validateActionRef } from '../../observe/evidence.js'
 import { benchmarkStage } from '../../utils/benchmark-metrics.js'
 import { withObservationContext } from '../../observe/performance-metrics.js'
 import {
@@ -144,6 +151,25 @@ export async function handleStopLogStream(args: ToolCallArgs) {
   const platform = getStringArg(args, 'platform') as PlatformArg | undefined
   const sessionId = getStringArg(args, 'sessionId')
   const res = await ToolsObserve.stopLogStreamHandler({ platform, sessionId })
+  return wrapResponse(res)
+}
+
+export async function handleStartHttpTrace(args: ToolCallArgs) {
+  const input = validateStartHttpTraceInput(args)
+  const res = await httpTraces.start(input)
+  return wrapResponse(res)
+}
+
+export async function handleGetHttpTrace(args: ToolCallArgs) {
+  const input = validateGetHttpTraceInput(args)
+  const actionRef = validateActionRef(args.actionRef)
+  const res = httpTraces.get(input, actionRef)
+  return wrapResponse(res)
+}
+
+export async function handleStopHttpTrace(args: ToolCallArgs) {
+  const input = validateStopHttpTraceInput(args)
+  const res = await httpTraces.stop(input.sessionId)
   return wrapResponse(res)
 }
 

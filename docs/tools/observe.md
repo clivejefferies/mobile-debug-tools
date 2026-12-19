@@ -11,7 +11,7 @@ expected outcome.
 ## On this page
 
 - Inspect the UI: [screenshot](#capture_screenshot), [UI tree](#get_ui_tree), [current screen](#get_current_screen), [fingerprint](#get_screen_fingerprint).
-- Investigate a failure: [logs](#get_logs), [debug snapshot](#capture_debug_snapshot), [log streams](#start_log_stream--read_log_stream--stop_log_stream).
+- Investigate a failure: [logs](#get_logs), [debug snapshot](#capture_debug_snapshot), [log streams](#start_log_stream--read_log_stream--stop_log_stream), [HTTP traces](#start_http_trace--get_http_trace--stop_http_trace).
 - Check whether the UI has settled: [app readiness](#app-readiness).
 
 To connect an observation to a specific action, use [evidence
@@ -358,3 +358,29 @@ cross-call cache. Device evidence describes capture time, not an atomic promise
 about later input. Known blockers are checked before readiness UI acquisition.
 Tree-only observations retain their existing single-sample UI summary and do
 not perform these additional device probes.
+
+---
+
+## start_http_trace / get_http_trace / stop_http_trace
+
+Capture session-scoped, redacted HTTP/HTTPS traffic on Android or iOS Simulator.
+Unlike `get_network_activity` (which only scrapes plain-text OS logs), these tools
+provide real request/response status codes, timings, and optional bounded headers/bodies.
+
+- **`start_http_trace`**:
+  - `platform`: `"android"` | `"ios"` (required)
+  - `mode`: `"proxy"` (default) | `"instrumentation"`
+  - `deviceId`: optional explicit serial / UDID
+  - `appId`: required when `mode` is `"instrumentation"`
+  - `sessionId`: optional explicit session ID (defaults to generated UUID)
+  - `includeHeaders` / `includeBodies`: optional booleans (default `false`)
+  - `maxEvents` (`1..500`, default `200`), `maxBodyBytes` (`256..16384`, default `4096`), `maxHeaders` (`1..64`, default `32`)
+- **`get_http_trace`**: `sessionId` (required), optional `limit`, `urlContains`, `method`, `statusClass` (`2xx` | `3xx` | `4xx` | `5xx` | `error`), and `actionRef`.
+- **`stop_http_trace`**: `sessionId` (required, idempotent). Closes sockets, restores Android `http_proxy` to `:0`, removes only its owned `adb reverse` port, stops instrumentation log streams, and shreds ephemeral CA private keys.
+
+### Safety and platform boundaries
+- Secrets in URLs, headers, cookies, JWTs, Bearer values, and JSON/form bodies are redacted to `[REDACTED]` before storage.
+- Pre-existing Android `http_proxy` values are never overwritten (`USER_PROXY_ACTIVE`).
+- macOS system-wide proxy (`networksetup`) is never modified and `simctl keychain reset` is never run automatically.
+- Certificate-pinned and release (`debuggable=false`) builds fail closed under `proxy` mode; use `mode: "instrumentation"` (emitting `MCP_HTTP_INSTRUMENTATION <json>`) for pinned apps and physical Android devices.
+- Physical iOS proxy automation returns `UNSUPPORTED_PLATFORM`.

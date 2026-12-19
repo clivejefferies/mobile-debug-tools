@@ -7,7 +7,7 @@ Use the guides below when you need a tool contract or a specific workflow.
 ## Reference guides
 
 - [App management](manage.md) — build, install, launch, restart, and device management.
-- [Observation](observe.md) — screenshots, logs, UI trees, fingerprints, debug snapshots, and app readiness.
+- [Observation](observe.md) — screenshots, logs, UI trees, fingerprints, debug snapshots, app readiness, and session-scoped HTTP traces (`start_http_trace` / `get_http_trace` / `stop_http_trace`).
 - [Interaction](interact.md) — UI resolution, actions, waits, and deterministic verification.
 - [Environment diagnostics](system.md) — toolchain discovery and health checks.
 - [Compact interaction results](compact-interactions.md) — output budgets and read-only diagnostics lookup.

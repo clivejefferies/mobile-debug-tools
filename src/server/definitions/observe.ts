@@ -163,5 +163,51 @@ export const observeTools: Tool[] = [
         deviceId: { type: 'string', description: 'Optional device id/udid to target' }
       }
     }
+  },
+{
+    name: 'start_http_trace',
+    description: 'Start an opt-in, session-scoped HTTPS inspection trace on Android or iOS Simulator. Mode "proxy" runs a local Node TLS CONNECT MITM proxy with a 15-minute ephemeral CA (never modifies macOS system proxy or overwrites an existing Android http_proxy). Mode "instrumentation" ingests MCP_HTTP_INSTRUMENTATION JSON log lines for certificate-pinned apps and physical Android devices.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platform: { type: 'string', enum: ['android', 'ios'], description: 'Target platform' },
+        mode: { type: 'string', enum: ['proxy', 'instrumentation'], default: 'proxy', description: 'Capture mode: local proxy MITM or app debug instrumentation logs' },
+        deviceId: { type: 'string', description: 'Device Serial (Android) or UDID (iOS Simulator). Defaults to connected/booted device.' },
+        appId: { type: 'string', description: 'Android package name or iOS bundle ID (required when mode is "instrumentation")' },
+        sessionId: { type: 'string', description: 'Optional explicit trace session identifier' },
+        includeHeaders: { type: 'boolean', default: false, description: 'Include redacted HTTP headers (default false)' },
+        includeBodies: { type: 'boolean', default: false, description: 'Include redacted, bounded HTTP body previews (default false)' },
+        maxEvents: { type: 'integer', minimum: 1, maximum: 500, default: 200, description: 'Maximum retained events in ring buffer (1..500, default 200)' },
+        maxBodyBytes: { type: 'integer', minimum: 256, maximum: 16384, default: 4096, description: 'Maximum UTF-8 body preview bytes (256..16384, default 4096)' },
+        maxHeaders: { type: 'integer', minimum: 1, maximum: 64, default: 32, description: 'Maximum headers captured per message (1..64, default 32)' }
+      },
+      required: ['platform']
+    }
+  },
+{
+    name: 'get_http_trace',
+    description: 'Read redacted HTTP/HTTPS events captured by an active or stopped start_http_trace session, with optional filtering and non-causal actionRef metadata.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'Trace session ID (trace_id returned by start_http_trace)' },
+        limit: { type: 'integer', minimum: 1, maximum: 500, description: 'Return up to the newest N matching events' },
+        urlContains: { type: 'string', description: 'Case-insensitive substring filter applied to redacted URLs' },
+        method: { type: 'string', description: 'HTTP method filter (e.g. GET, POST)' },
+        statusClass: { type: 'string', enum: ['2xx', '3xx', '4xx', '5xx', 'error'], description: 'Filter by HTTP status class or transport/TLS error' }
+      },
+      required: ['sessionId']
+    }
+  },
+{
+    name: 'stop_http_trace',
+    description: 'Stop an active HTTP trace session, close sockets, restore Android http_proxy to :0, remove owned adb reverse rules, and shred ephemeral CA private keys.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sessionId: { type: 'string', description: 'Trace session ID (trace_id returned by start_http_trace)' }
+      },
+      required: ['sessionId']
+    }
   }
 ]

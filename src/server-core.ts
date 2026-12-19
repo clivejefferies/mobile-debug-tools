@@ -17,7 +17,7 @@ export { wrapResponse, toolDefinitions, handleToolCall }
 
 export const serverInfo = {
   name: 'mobile-debug-mcp',
-  version: '0.39.1'
+  version: '0.40.0'
 }
 
 export function createServer() {

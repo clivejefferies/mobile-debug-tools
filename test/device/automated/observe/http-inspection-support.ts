@@ -664,7 +664,7 @@ export interface ControlledHttpsOrigin {
 export async function startControlledHttpsOrigin(options: { listenTcp?: boolean } = {}): Promise<ControlledHttpsOrigin> {
   const listenTcp = options.listenTcp ?? true
   const ca = createEphemeralCa('MCP Controlled Origin Root CA', 15)
-  const leaf = ca.issueLeafCert(['localhost', 'origin.mobiledebug.test', '127.0.0.1', '10.0.2.2'])
+  const leaf = ca.issueLeafCert(['localhost', 'origin.mobiledebug.test', '127.0.0.1.nip.io', '127.0.0.1', '10.0.2.2'])
   const hitCounts: Record<string, number> = {}
   const sockets = new Set<net.Socket>()
 

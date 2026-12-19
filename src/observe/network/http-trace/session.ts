@@ -1,0 +1,259 @@
+import {
+  HTTP_TRACE_INSTRUMENTATION_PREFIX,
+  type CapturedHttpTraceEvent,
+  type HttpActionAssociation,
+  type HttpAttributionMode,
+  type HttpStatusClass,
+  type HttpTracePlatform
+} from '../../../contracts/http-trace.js'
+import { redactHeaders, redactInlineSecrets, redactUrl, sanitizeBody } from './redact.js'
+
+export interface HttpTraceSessionOptions {
+  sessionId: string
+  platform: HttpTracePlatform
+  deviceId: string
+  attribution: HttpAttributionMode
+  appId?: string | null
+  includeHeaders: boolean
+  includeBodies: boolean
+  maxHeaders: number
+  maxBodyBytes: number
+  maxEvents: number
+}
+
+export interface RawHttpEventInput {
+  method: string
+  url: string
+  statusCode: number | null
+  networkError?: string | null
+  errorDetail?: string | null
+  startedAtMs: number
+  completedAtMs: number
+  appId?: string | null
+  pid?: number | null
+  requestHeaders?: Record<string, string | string[] | undefined>
+  responseHeaders?: Record<string, string | string[] | undefined>
+  requestBody?: Buffer | null
+  responseBody?: Buffer | null
+}
+
+export interface HttpEventFilter {
+  limit?: number
+  urlContains?: string
+  method?: string
+  statusClass?: HttpStatusClass
+}
+
+interface ActionWindow {
+  sessionId: string
+  actionId: string
+  startedAtMs: number
+  endedAtMs: number | null
+}
+
+function readHeader(
+  headers: Record<string, string | string[] | undefined> | undefined,
+  lowerName: string
+): string | undefined {
+  if (!headers) return undefined
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lowerName && v !== undefined) {
+      return Array.isArray(v) ? v[0] : v
+    }
+  }
+  return undefined
+}
+
+function matchesStatusClass(event: CapturedHttpTraceEvent, statusClass: HttpStatusClass): boolean {
+  if (statusClass === 'error') return event.networkError !== null || event.statusCode === null
+  if (event.statusCode === null) return false
+  const bucket = Math.floor(event.statusCode / 100)
+  return statusClass === `${bucket}xx`
+}
+
+export class HttpTraceSession {
+  readonly sessionId: string
+  readonly platform: HttpTracePlatform
+  readonly deviceId: string
+  readonly attribution: HttpAttributionMode
+  readonly appId: string | null
+  readonly includeHeaders: boolean
+  readonly includeBodies: boolean
+  readonly maxHeaders: number
+  readonly maxBodyBytes: number
+  readonly maxEvents: number
+  private readonly events: CapturedHttpTraceEvent[] = []
+  private readonly actionWindows: ActionWindow[] = []
+  private sequence = 0
+  private dropped = 0
+  private tlsHandshakeFailures = 0
+
+  constructor(options: HttpTraceSessionOptions) {
+    this.sessionId = options.sessionId
+    this.platform = options.platform
+    this.deviceId = options.deviceId
+    this.attribution = options.attribution
+    this.appId = options.appId ?? null
+    this.includeHeaders = options.includeHeaders
+    this.includeBodies = options.includeBodies
+    this.maxHeaders = options.maxHeaders
+    this.maxBodyBytes = options.maxBodyBytes
+    this.maxEvents = options.maxEvents
+  }
+
+  associateActionWindow(sessionId: string, actionId: string, startedAtMs: number, endedAtMs: number): void {
+    this.actionWindows.push({ sessionId, actionId, startedAtMs, endedAtMs })
+    for (const evt of this.events) {
+      if (evt.actionAssociation === null && evt.completedAtMs >= startedAtMs && evt.startedAtMs <= endedAtMs) {
+        evt.actionAssociation = {
+          sessionId,
+          actionId,
+          association: 'during_action_window',
+          event_time_comparable: false,
+          causality_note: 'Temporal association does not prove causal ownership.'
+        }
+      }
+    }
+  }
+
+  private matchAction(startedAtMs: number, completedAtMs: number): HttpActionAssociation | null {
+    for (let i = this.actionWindows.length - 1; i >= 0; i -= 1) {
+      const win = this.actionWindows[i]
+      const end = win.endedAtMs ?? Infinity
+      if (completedAtMs >= win.startedAtMs && startedAtMs <= end) {
+        return {
+          sessionId: win.sessionId,
+          actionId: win.actionId,
+          association: 'during_action_window',
+          event_time_comparable: false,
+          causality_note: 'Temporal association does not prove causal ownership.'
+        }
+      }
+    }
+    return null
+  }
+
+  record(input: RawHttpEventInput): CapturedHttpTraceEvent {
+    const reqHeaderResult = this.includeHeaders ? redactHeaders(input.requestHeaders, this.maxHeaders) : null
+    const resHeaderResult = this.includeHeaders ? redactHeaders(input.responseHeaders, this.maxHeaders) : null
+    const reqContentType = readHeader(input.requestHeaders, 'content-type')
+    const resContentType = readHeader(input.responseHeaders, 'content-type')
+    const statusCode = input.statusCode
+    const networkError = input.networkError ?? null
+    if (networkError === 'tls_handshake_failed') this.tlsHandshakeFailures += 1
+    const isSuccess = networkError === null && statusCode !== null && statusCode >= 200 && statusCode < 400
+
+    const event: CapturedHttpTraceEvent = {
+      id: `${this.sessionId}-evt-${++this.sequence}`,
+      sessionId: this.sessionId,
+      platform: this.platform,
+      deviceId: this.deviceId,
+      attribution: this.attribution,
+      appId: input.appId ?? this.appId,
+      pid: input.pid ?? null,
+      method: input.method.toUpperCase(),
+      url: redactUrl(input.url),
+      statusCode,
+      status: isSuccess ? 'success' : 'failure',
+      networkError,
+      errorDetail: input.errorDetail ? redactInlineSecrets(input.errorDetail).slice(0, 256) : null,
+      startedAtMs: input.startedAtMs,
+      completedAtMs: input.completedAtMs,
+      durationMs: Math.max(0, input.completedAtMs - input.startedAtMs),
+      requestHeaders: reqHeaderResult ? reqHeaderResult.headers : null,
+      responseHeaders: resHeaderResult ? resHeaderResult.headers : null,
+      headersTruncated: Boolean(reqHeaderResult?.truncated || resHeaderResult?.truncated),
+      requestBody: this.includeBodies ? sanitizeBody(input.requestBody, reqContentType, this.maxBodyBytes) : null,
+      responseBody: this.includeBodies ? sanitizeBody(input.responseBody, resContentType, this.maxBodyBytes) : null,
+      actionAssociation: this.matchAction(input.startedAtMs, input.completedAtMs)
+    }
+
+    if (this.events.length >= this.maxEvents) {
+      this.events.shift()
+      this.dropped += 1
+    }
+    this.events.push(event)
+    return event
+  }
+
+  query(filter: HttpEventFilter = {}): {
+    events: CapturedHttpTraceEvent[]
+    eventCount: number
+    droppedEvents: number
+    maxEvents: number
+    tlsHandshakeFailures: number
+    truncated: boolean
+  } {
+    const needle = filter.urlContains?.toLowerCase()
+    const filtered = this.events.filter((evt) => {
+      if (filter.method && evt.method !== filter.method) return false
+      if (needle && !evt.url.toLowerCase().includes(needle)) return false
+      if (filter.statusClass && !matchesStatusClass(evt, filter.statusClass)) return false
+      return true
+    })
+    const capped = filter.limit !== undefined && filtered.length > filter.limit
+    const events = capped ? filtered.slice(filtered.length - filter.limit!) : filtered
+    return {
+      events,
+      eventCount: this.events.length,
+      droppedEvents: this.dropped,
+      maxEvents: this.maxEvents,
+      tlsHandshakeFailures: this.tlsHandshakeFailures,
+      truncated: capped || this.dropped > 0
+    }
+  }
+}
+
+interface ParsedInstrumentationPayload {
+  method?: string
+  url?: string
+  statusCode?: number | null
+  networkError?: string | null
+  errorDetail?: string | null
+  startedAtMs?: number
+  completedAtMs?: number
+  durationMs?: number
+  appId?: string | null
+  pid?: number | null
+  requestHeaders?: Record<string, string>
+  responseHeaders?: Record<string, string>
+  requestBodyBase64?: string | null
+  responseBodyBase64?: string | null
+  requestBody?: string | null
+  responseBody?: string | null
+}
+
+function decodeOptionalBody(base64?: string | null, text?: string | null): Buffer | null {
+  if (typeof base64 === 'string' && base64.length > 0) return Buffer.from(base64, 'base64')
+  if (typeof text === 'string') return Buffer.from(text, 'utf8')
+  return null
+}
+
+export function parseInstrumentationLine(line: string, session: HttpTraceSession): CapturedHttpTraceEvent | null {
+  const idx = line.indexOf(HTTP_TRACE_INSTRUMENTATION_PREFIX)
+  if (idx === -1) return null
+  try {
+    const parsed = JSON.parse(line.slice(idx + HTTP_TRACE_INSTRUMENTATION_PREFIX.length).trim()) as ParsedInstrumentationPayload
+    if (!parsed.method || !parsed.url) return null
+    const completed = typeof parsed.completedAtMs === 'number' ? parsed.completedAtMs : Date.now()
+    const duration = typeof parsed.durationMs === 'number' ? parsed.durationMs : 0
+    const started = typeof parsed.startedAtMs === 'number' ? parsed.startedAtMs : completed - duration
+    return session.record({
+      method: parsed.method,
+      url: parsed.url,
+      statusCode: parsed.statusCode ?? null,
+      networkError: parsed.networkError ?? null,
+      errorDetail: parsed.errorDetail ?? null,
+      startedAtMs: started,
+      completedAtMs: completed,
+      appId: parsed.appId ?? null,
+      pid: parsed.pid ?? null,
+      requestHeaders: parsed.requestHeaders,
+      responseHeaders: parsed.responseHeaders,
+      requestBody: decodeOptionalBody(parsed.requestBodyBase64, parsed.requestBody),
+      responseBody: decodeOptionalBody(parsed.responseBodyBase64, parsed.responseBody)
+    })
+  } catch {
+    return null
+  }
+}

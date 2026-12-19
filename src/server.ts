@@ -2,6 +2,7 @@
 import { debuggerSessions, iosDebuggerSessions } from './debugger/sessions.js'
 import { ToolsObserve } from './observe/index.js'
 import { systemTraces } from './observe/system-trace.js'
+import { httpTraces } from './observe/network/http-trace/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createServer } from './server-core.js'
 import { getSystemStatus } from './system/index.js'
@@ -23,12 +24,17 @@ async function shutdown() {
   const deadline = setTimeout(() => { console.error('System trace shutdown cleanup timed out; owned device captures remain duration-bounded.'); process.exit(1) }, 10000)
   let exitCode = 0
   try {
-    const [remaining, debuggers, iosDebuggers] = await Promise.all([
+    const [remaining, debuggers, iosDebuggers, incompleteHttpTraces] = await Promise.all([
       systemTraces.shutdown(),
       debuggerSessions.shutdown(),
       iosDebuggerSessions.shutdown(),
+      httpTraces.shutdown(),
       ToolsObserve.shutdownLogStreams({ finalExit: true })
     ])
+    if (incompleteHttpTraces.length) {
+      exitCode = 1
+      console.error('HTTP trace shutdown cleanup incomplete:', incompleteHttpTraces)
+    }
     if ((debuggers.length + iosDebuggers.length)) { exitCode = 1; console.error('Debugger shutdown cleanup incomplete', [...debuggers, ...iosDebuggers].map(s => s.cleanup)) }
     if (remaining.length) {
       exitCode = 1
