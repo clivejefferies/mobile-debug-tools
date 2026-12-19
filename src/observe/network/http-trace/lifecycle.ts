@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type {
+  GetHttpTraceInput,
   HttpAttributionMode,
   HttpTraceCaMode,
   HttpTraceCleanupReport,
@@ -72,6 +73,8 @@ export interface StartHttpTraceResult {
     reused: boolean
   } | null
   cleanup?: HttpTraceCleanupReport
+  app_restarted?: boolean
+  warnings?: string[]
   setup_guidance: HttpTraceSetupGuidance
   limitations?: string[]
 }
@@ -138,7 +141,7 @@ export function terminateChildProcess(proc: ChildProcess): Promise<boolean> {
   })
 }
 
-export function buildStartSuccessResult(rec: TraceRecord): StartHttpTraceResult {
+export function buildStartSuccessResult(rec: TraceRecord, warnings?: string[]): StartHttpTraceResult {
   return {
     success: true,
     trace_id: rec.traceId,
@@ -155,6 +158,7 @@ export function buildStartSuccessResult(rec: TraceRecord): StartHttpTraceResult 
       key_destroyed_on_stop: (rec.proxy.ca.mode ?? rec.caMode) === 'ephemeral',
       reused: rec.proxy.ca.reused ?? false
     } : null,
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
     setup_guidance: buildSetupGuidance(rec.platform, rec.mode, rec.proxy?.ca.certPath, rec.proxyPort, rec.caMode),
     limitations: buildTraceLimitations(rec.platform, rec.mode, rec.caMode)
   }
@@ -172,6 +176,7 @@ export function buildTraceRecord(
   const session = new HttpTraceSession({
     sessionId: traceId, platform: resolved.platform, deviceId: resolved.id, attribution,
     appId: input.appId ?? null, includeHeaders: input.includeHeaders, includeBodies: input.includeBodies,
+    includeHosts: input.includeHosts, excludeHosts: input.excludeHosts,
     maxHeaders: input.maxHeaders, maxBodyBytes: input.maxBodyBytes, maxEvents: input.maxEvents
   })
   return {
@@ -227,6 +232,7 @@ export async function cleanupTraceRecord(
   adbTimeoutMs = 15_000
 ): Promise<HttpTraceCleanupReport> {
   rec.ingesting = false
+  rec.session.notifyStopped()
   const warnings: string[] = []
   let proxyRestored = rec.platform !== 'android' || !rec.androidProxySet
   let reverseRemoved = !rec.reverseAdded
@@ -278,4 +284,88 @@ export function attachActionRefStatus(rec: TraceRecord, actionRef: ActionRef, re
     sessionId: actionRef.sessionId, actionId: actionRef.actionId,
     event_time_comparable: false as const, causality_note: 'Temporal association does not prove causal ownership.'
   }
+}
+
+function buildDiagnosticHint(rec: TraceRecord, eventCount: number, tlsHandshakeFailures: number) {
+  if (tlsHandshakeFailures > 0 && rec.mode === 'proxy') {
+    return {
+      code: 'MANUAL_CA_TRUST_REQUIRED_OR_PINNING' as const,
+      message: 'One or more TLS handshakes failed. Verify debug CA trust (@raw/mcp_debug_ca / user CA) or switch to mode="instrumentation" for pinned endpoints.'
+    }
+  }
+  if (eventCount === 0 && rec.mode === 'proxy' && rec.platform === 'android') {
+    return {
+      code: 'NO_EVENTS_CHECK_APP_RESTART' as const,
+      message: 'No HTTP events captured yet. If the target app was already running before start_http_trace, restart it (restart_app or restartApp: true) so existing connection pools pick up http_proxy.'
+    }
+  }
+  return null
+}
+
+export function buildGetTraceResult(
+  rec: TraceRecord,
+  input: GetHttpTraceInput,
+  resolver: typeof resolveActionWindow,
+  actionRef?: ActionRef,
+  waitedMs?: number
+) {
+  const actionRefStatus = actionRef ? attachActionRefStatus(rec, actionRef, resolver) : null
+  const q = rec.session.query({
+    limit: input.limit,
+    urlContains: input.urlContains,
+    method: input.method,
+    statusClass: input.statusClass,
+    includeHosts: input.includeHosts,
+    excludeHosts: input.excludeHosts,
+    eventId: input.eventId,
+    summaryOnly: input.summaryOnly
+  })
+  const hint = buildDiagnosticHint(rec, q.eventCount, q.tlsHandshakeFailures)
+  return {
+    success: true, trace_id: rec.traceId, status: rec.status,
+    ...(rec.streamExited ? { stream_exited: true } : {}),
+    ...(waitedMs !== undefined ? { waited_ms: waitedMs } : {}),
+    mode: rec.mode, attribution: rec.attribution,
+    device: { platform: rec.platform, id: rec.deviceId },
+    event_count: q.eventCount, dropped_events: q.droppedEvents, max_events: q.maxEvents,
+    truncated: q.truncated, tls_handshake_failures: q.tlsHandshakeFailures,
+    ...(hint ? { diagnostic_hint: hint } : {}),
+    ...(actionRefStatus ? { action_ref: actionRefStatus } : {}),
+    events: q.events
+  }
+}
+
+export async function waitForMatchingTraceEvent(
+  rec: TraceRecord,
+  input: GetHttpTraceInput,
+  waitForMs: number
+): Promise<number> {
+  const startedAt = Date.now()
+  const hasMatch = () => rec.session.query({
+    limit: 1,
+    urlContains: input.urlContains,
+    method: input.method,
+    statusClass: input.statusClass,
+    includeHosts: input.includeHosts,
+    excludeHosts: input.excludeHosts,
+    eventId: input.eventId
+  }).events.length > 0
+
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      unsubscribe()
+      resolve()
+    }
+    const unsubscribe = rec.session.subscribe((evt) => {
+      if (evt === null || hasMatch()) finish()
+    })
+    const timer = setTimeout(finish, waitForMs)
+    // Re-check immediately after subscribing to close any race with concurrent record()/stop()
+    if (!rec.ingesting || rec.status !== 'active' || hasMatch()) finish()
+  })
+  return Math.max(0, Date.now() - startedAt)
 }

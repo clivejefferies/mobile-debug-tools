@@ -139,12 +139,11 @@ async function runSmoke() {
             writeFileSync(path.join(dataContainer, 'Documents/mcp-config.json'), JSON.stringify({
               MCP_TARGET_URL: `https://127.0.0.1.nip.io:${origin.port}/api/v1/orders?token=ios-smoke-secret&orderId=9`,
               MCP_MODE: 'standard_https',
-              MCP_HTTP_PROXY: `127.0.0.1:${startRes.proxy.port}`,
               MCP_RUN_TAG: 'ios_smoke'
             }))
-            await callJson('start_app', { platform: 'ios', deviceId: cloneUdid, appId: httpInspectionAppId, verificationMode: 'none' })
-            await sleep(2500)
-            const trace = await callJson('get_http_trace', { sessionId: startRes.trace_id, statusClass: '2xx' }) as {
+            const startAppRes = await callJson('start_app', { platform: 'ios', deviceId: cloneUdid, appId: httpInspectionAppId, verificationMode: 'none' }) as { success?: boolean; appStarted?: boolean; error?: string }
+            assert.equal(startAppRes.success, true, `iOS start_app failed: ${JSON.stringify(startAppRes)}`)
+            const trace = await callJson('get_http_trace', { sessionId: startRes.trace_id, statusClass: '2xx', waitForMs: 12000 }) as {
               event_count: number
               events: Array<{ statusCode: number; requestHeaders?: Record<string, string>; responseHeaders?: Record<string, string> }>
             }

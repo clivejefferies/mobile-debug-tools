@@ -1,5 +1,8 @@
 
 
+import { checkDebuggerGuard, withDebuggerGuard } from '../../debugger/guard.js'
+import { DebuggerError } from '../../debugger/worker.js'
+import { ToolsManage } from '../../manage/index.js'
 import { ToolsObserve } from '../../observe/index.js'
 import { validateDiagnosticLogsOptions } from '../../contracts/diagnostic-logs.js'
 import {
@@ -154,6 +157,46 @@ export async function handleStopLogStream(args: ToolCallArgs) {
   return wrapResponse(res)
 }
 
+async function restartAppAfterHttpTraceStart(
+  platform: 'android' | 'ios',
+  appId: string,
+  res: Awaited<ReturnType<typeof httpTraces.start>>
+) {
+  const deviceId = res.device!.id
+  try {
+    const restartRes = await withDebuggerGuard(platform, deviceId, async () => {
+      checkDebuggerGuard()
+      return ToolsManage.restartAppHandler({ platform, appId, deviceId })
+    })
+    const ok = Boolean(restartRes.appRestarted)
+    res.app_restarted = ok
+    if (restartRes.terminatedBeforeRestart === false) {
+      const termMsg = restartRes.terminateError ?? 'app termination before relaunch was not confirmed'
+      res.warnings = [...(res.warnings ?? []), `Termination before restart was not confirmed for "${appId}": ${termMsg}`]
+    }
+    if (!ok) {
+      const msg = restartRes.error ?? 'restart_app did not confirm app restart'
+      res.warnings = [...(res.warnings ?? []), `Failed to restart "${appId}" after starting HTTP trace: ${msg}`]
+    }
+    return res
+  } catch (err) {
+    if (err instanceof DebuggerError && err.code === 'DEBUGGER_PAUSED') {
+      const stopped = res.trace_id ? await httpTraces.stop(res.trace_id) : null
+      return {
+        success: false,
+        failure_code: 'DEBUGGER_PAUSED' as const,
+        error: `DEBUGGER_PAUSED: cannot restart "${appId}" while target device is paused in an active debugger session`,
+        ...(stopped?.cleanup ? { cleanup: stopped.cleanup } : {}),
+        setup_guidance: res.setup_guidance
+      }
+    }
+    res.app_restarted = false
+    const msg = err instanceof Error ? err.message : String(err)
+    res.warnings = [...(res.warnings ?? []), `Failed to restart "${appId}" after starting HTTP trace: ${msg}`]
+    return res
+  }
+}
+
 export async function handleStartHttpTrace(args: ToolCallArgs) {
   let input
   try {
@@ -169,13 +212,16 @@ export async function handleStartHttpTrace(args: ToolCallArgs) {
     })
   }
   const res = await httpTraces.start(input)
+  if (res.success && input.restartApp && input.appId && res.device) {
+    return wrapResponse(await restartAppAfterHttpTraceStart(input.platform, input.appId, res))
+  }
   return wrapResponse(res)
 }
 
 export async function handleGetHttpTrace(args: ToolCallArgs) {
   const input = validateGetHttpTraceInput(args)
   const actionRef = validateActionRef(args.actionRef)
-  const res = httpTraces.get(input, actionRef)
+  const res = await httpTraces.getAsync(input, actionRef)
   if ('device' in res && res.device) bindEvidenceDevice(res.device)
   return wrapResponse(res)
 }
