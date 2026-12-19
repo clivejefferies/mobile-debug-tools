@@ -40,8 +40,10 @@ export interface HttpTraceManagerDeps {
   getAdbExecutable(): string
   getXcrunExecutable(): string
   execAdb(args: string[], deviceId: string, executable?: string): string
+  execAdbAsync?(args: string[], deviceId: string, executable?: string, timeoutMs?: number): Promise<string>
   execSimctl(args: string[], executable?: string): string
   resolveAndroidAppPids?(deviceId: string, appId: string, executable?: string): Set<number> | null
+  resolveAndroidAppPidsAsync?(deviceId: string, appId: string, executable?: string): Promise<Set<number> | null>
   hasOpenssl(): boolean
   spawnStream(command: string, args: string[]): ChildProcess
   startProxy(session: HttpTraceSession): Promise<EmbeddedHttpProxy>
@@ -100,24 +102,29 @@ export function terminateChildProcess(proc: ChildProcess): Promise<boolean> {
   if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true)
   return new Promise((resolve) => {
     let finished = false
+    let termTimer: ReturnType<typeof setTimeout> | undefined
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const onExit = () => done(true)
     const done = (ok: boolean) => {
       if (finished) return
       finished = true
-      clearTimeout(termTimer)
-      clearTimeout(killTimer)
+      if (termTimer !== undefined) clearTimeout(termTimer)
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      proc.off('close', onExit)
+      proc.off('exit', onExit)
       resolve(ok)
     }
-    proc.once('close', () => done(true))
-    proc.once('exit', () => done(true))
+    proc.once('close', onExit)
+    proc.once('exit', onExit)
     const sent = proc.kill('SIGTERM')
     if (!sent && proc.exitCode === null) {
       done(false)
       return
     }
-    const termTimer = setTimeout(() => {
+    termTimer = setTimeout(() => {
       try { proc.kill('SIGKILL') } catch { /* ignore */ }
     }, 1_500)
-    const killTimer = setTimeout(() => done(false), 2_200)
+    killTimer = setTimeout(() => done(false), 2_200)
   })
 }
 
@@ -165,7 +172,22 @@ export function buildTraceRecord(
   }
 }
 
-export async function cleanupTraceRecord(rec: TraceRecord, deps: HttpTraceManagerDeps): Promise<HttpTraceCleanupReport> {
+async function runAdbCleanup(
+  deps: HttpTraceManagerDeps,
+  args: string[],
+  deviceId: string,
+  executable: string,
+  timeoutMs: number
+): Promise<string> {
+  if (deps.execAdbAsync) return deps.execAdbAsync(args, deviceId, executable, timeoutMs)
+  return deps.execAdb(args, deviceId, executable)
+}
+
+export async function cleanupTraceRecord(
+  rec: TraceRecord,
+  deps: HttpTraceManagerDeps,
+  adbTimeoutMs = 15_000
+): Promise<HttpTraceCleanupReport> {
   rec.ingesting = false
   const warnings: string[] = []
   let proxyRestored = rec.platform !== 'android' || !rec.androidProxySet
@@ -175,7 +197,11 @@ export async function cleanupTraceRecord(rec: TraceRecord, deps: HttpTraceManage
 
   if (rec.androidProxySet) {
     try {
-      deps.execAdb(['shell', 'settings', 'put', 'global', 'http_proxy', ':0'], rec.deviceId, rec.adbCmd)
+      const current = await runAdbCleanup(deps, ['shell', 'settings', 'get', 'global', 'http_proxy'], rec.deviceId, rec.adbCmd, adbTimeoutMs)
+      const expected = rec.proxyPort !== null ? `127.0.0.1:${rec.proxyPort}` : null
+      if (expected !== null && current === expected) {
+        await runAdbCleanup(deps, ['shell', 'settings', 'put', 'global', 'http_proxy', ':0'], rec.deviceId, rec.adbCmd, adbTimeoutMs)
+      }
       rec.androidProxySet = false
       proxyRestored = true
     } catch (err) {
@@ -184,7 +210,7 @@ export async function cleanupTraceRecord(rec: TraceRecord, deps: HttpTraceManage
   }
   if (rec.reverseAdded && rec.proxyPort !== null) {
     try {
-      deps.execAdb(['reverse', '--remove', `tcp:${rec.proxyPort}`], rec.deviceId, rec.adbCmd)
+      await runAdbCleanup(deps, ['reverse', '--remove', `tcp:${rec.proxyPort}`], rec.deviceId, rec.adbCmd, adbTimeoutMs)
       rec.reverseAdded = false
       reverseRemoved = true
     } catch (err) {
@@ -195,7 +221,11 @@ export async function cleanupTraceRecord(rec: TraceRecord, deps: HttpTraceManage
     try {
       await rec.proxy.close()
       caDestroyed = rec.proxy.ca.isDestroyed()
-      rec.proxy = null
+      if (caDestroyed) {
+        rec.proxy = null
+      } else {
+        warnings.push('Ephemeral CA directory could not be removed; retained for cleanup retry')
+      }
     } catch (err) {
       warnings.push(`Failed to close proxy: ${err instanceof Error ? err.message : String(err)}`)
     }

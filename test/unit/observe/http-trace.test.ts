@@ -189,9 +189,12 @@ async function testManagerGuardsRetriesAndScoping(): Promise<void> {
     execAdb(args, _deviceId, executable) {
       adbCalls.push({ executable, args })
       if (args.join(' ') === 'shell settings get global http_proxy') return androidProxyValue
-      if (failNextProxyRestore && args.join(' ') === 'shell settings put global http_proxy :0') {
-        failNextProxyRestore = false
-        throw new Error('device offline')
+      if (args.slice(0, 4).join(' ') === 'shell settings put global' && args[4] === 'http_proxy') {
+        if (failNextProxyRestore && args[5] === ':0') {
+          failNextProxyRestore = false
+          throw new Error('device offline')
+        }
+        androidProxyValue = args[5] ?? ':0'
       }
       return ''
     },

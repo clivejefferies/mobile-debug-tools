@@ -146,10 +146,11 @@ export function createEphemeralCa(commonName: string, validityMinutes = 15): Eph
   const certSha256Hex = createHash('sha256').update(new X509Certificate(certPem).raw).digest('hex')
   const leafCache = new Map<string, IssuedCert>()
   let leafCounter = 0
-  let destroyed = false
+  let issuanceStopped = false
+  let directoryRemoved = false
 
   function issueLeafCert(hosts: string[]): IssuedCert {
-    if (destroyed) throw new Error('CA_DESTROYED')
+    if (issuanceStopped) throw new Error('CA_DESTROYED')
     const unique = [...new Set(hosts.map((h) => h.trim()).filter(Boolean))].sort()
     const key = unique.join(',')
     const cached = leafCache.get(key)
@@ -160,15 +161,16 @@ export function createEphemeralCa(commonName: string, validityMinutes = 15): Eph
   }
 
   function destroy(): void {
-    if (destroyed) return
-    destroyed = true
+    issuanceStopped = true
     leafCache.clear()
+    if (directoryRemoved) return
     try {
       if (existsSync(caKeyPath)) writeFileSync(caKeyPath, randomBytes(2048))
     } catch {
       // best-effort overwrite before directory removal
     }
     rmSync(directory, { recursive: true, force: true })
+    directoryRemoved = !existsSync(directory)
   }
 
   return {
@@ -176,7 +178,7 @@ export function createEphemeralCa(commonName: string, validityMinutes = 15): Eph
     validFromIso: validFrom.toISOString(),
     validUntilIso: validUntil.toISOString(),
     issueLeafCert,
-    isDestroyed: () => destroyed,
+    isDestroyed: () => issuanceStopped && directoryRemoved,
     destroy
   }
 }

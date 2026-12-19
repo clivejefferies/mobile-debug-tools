@@ -104,7 +104,14 @@ export class HttpTraceSession {
   }
 
   associateActionWindow(sessionId: string, actionId: string, startedAtMs: number, endedAtMs: number): void {
-    this.actionWindows.push({ sessionId, actionId, startedAtMs, endedAtMs })
+    const existing = this.actionWindows.find((w) => w.sessionId === sessionId && w.actionId === actionId)
+    if (existing) {
+      existing.startedAtMs = startedAtMs
+      existing.endedAtMs = endedAtMs
+    } else {
+      if (this.actionWindows.length >= 100) this.actionWindows.shift()
+      this.actionWindows.push({ sessionId, actionId, startedAtMs, endedAtMs })
+    }
     for (const evt of this.events) {
       if (evt.actionAssociation === null && evt.completedAtMs >= startedAtMs && evt.startedAtMs <= endedAtMs) {
         evt.actionAssociation = {

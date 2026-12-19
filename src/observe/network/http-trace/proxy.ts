@@ -34,13 +34,13 @@ interface ProxyRuntimeState {
   hostOverrides: Map<string, string>
 }
 
-/** Node 22.0-compatible in-memory bidirectional stream pair (avoids Node 22.6+ duplexPair). */
+/** Node 22.0-compatible in-memory bidirectional stream pair with backpressure propagation. */
 export function createCompatibleDuplexPair(): [Duplex, Duplex] {
   const aToB = new PassThrough()
   const bToA = new PassThrough()
   const makeEnd = (input: PassThrough, output: PassThrough) => {
     const side = new Duplex({
-      read() { /* driven by input 'data' listener */ },
+      read() { input.resume() },
       write(chunk, encoding, cb) { output.write(chunk, encoding, cb) },
       final(cb) { output.end(cb) },
       destroy(err, cb) {
@@ -49,7 +49,9 @@ export function createCompatibleDuplexPair(): [Duplex, Duplex] {
         cb(err)
       }
     })
-    input.on('data', (chunk) => side.push(chunk))
+    input.on('data', (chunk) => {
+      if (!side.push(chunk)) input.pause()
+    })
     input.on('end', () => side.push(null))
     input.on('error', (err) => side.destroy(err))
     return side

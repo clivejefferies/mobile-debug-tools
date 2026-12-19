@@ -117,24 +117,24 @@ async function runSmoke() {
       }
 
       if (iosDevice) {
-        const pre = tryCmd('xcrun', ['simctl', 'get_app_container', iosDevice, httpInspectionAppId])
-        assert.equal(pre.ok, false, `Fixture already installed on iOS simulator ${iosDevice}`)
         const hostProxyBefore = runCmd('scutil', ['--proxy'])
         const built = buildHttpInspectionFixture({ platform: 'ios' })
-        let installed = false
+        const cloneName = `mcp-http-trace-smoke-${Date.now()}`
+        const cloneUdid = runCmd('xcrun', ['simctl', 'clone', iosDevice, cloneName], 60_000)
         try {
+          runCmd('xcrun', ['simctl', 'boot', cloneUdid], 60_000)
+          runCmd('xcrun', ['simctl', 'bootstatus', cloneUdid, '-b'], 120_000)
           const startRes = await callJson('start_http_trace', {
             platform: 'ios',
-            deviceId: iosDevice,
+            deviceId: cloneUdid,
             mode: 'proxy',
             includeHeaders: true,
             includeBodies: true
           }) as { success: boolean; trace_id: string; proxy: { port: number } }
           assert.equal(startRes.success, true)
           try {
-            runCmd('xcrun', ['simctl', 'install', iosDevice, built.artifact])
-            installed = true
-            const dataContainer = runCmd('xcrun', ['simctl', 'get_app_container', iosDevice, httpInspectionAppId, 'data'])
+            runCmd('xcrun', ['simctl', 'install', cloneUdid, built.artifact])
+            const dataContainer = runCmd('xcrun', ['simctl', 'get_app_container', cloneUdid, httpInspectionAppId, 'data'])
             mkdirSync(path.join(dataContainer, 'Documents'), { recursive: true })
             writeFileSync(path.join(dataContainer, 'Documents/mcp-config.json'), JSON.stringify({
               MCP_TARGET_URL: `https://127.0.0.1.nip.io:${origin.port}/api/v1/orders?token=ios-smoke-secret&orderId=9`,
@@ -142,7 +142,7 @@ async function runSmoke() {
               MCP_HTTP_PROXY: `127.0.0.1:${startRes.proxy.port}`,
               MCP_RUN_TAG: 'ios_smoke'
             }))
-            await callJson('start_app', { platform: 'ios', deviceId: iosDevice, appId: httpInspectionAppId, verificationMode: 'none' })
+            await callJson('start_app', { platform: 'ios', deviceId: cloneUdid, appId: httpInspectionAppId, verificationMode: 'none' })
             await sleep(2500)
             const trace = await callJson('get_http_trace', { sessionId: startRes.trace_id, statusClass: '2xx' }) as {
               event_count: number
@@ -164,17 +164,12 @@ async function runSmoke() {
             assert.equal(stopRes.cleanup.warnings.length, 0)
           }
         } finally {
-          try {
-            if (installed) {
-              tryCmd('xcrun', ['simctl', 'terminate', iosDevice, httpInspectionAppId])
-              const uninst = tryCmd('xcrun', ['simctl', 'uninstall', iosDevice, httpInspectionAppId])
-              assert.equal(uninst.ok, true, `iOS fixture uninstall failed: ${uninst.stderr}`)
-            }
-          } finally {
-            rmSync(built.directory, { recursive: true, force: true })
-          }
+          tryCmd('xcrun', ['simctl', 'shutdown', cloneUdid], 30_000)
+          const del = tryCmd('xcrun', ['simctl', 'delete', cloneUdid], 30_000)
+          rmSync(built.directory, { recursive: true, force: true })
+          assert.equal(del.ok, true, `Disposable iOS simulator cleanup failed: ${del.stderr}`)
         }
-        console.log('iOS Simulator HTTP trace smoke (proxy via MCP): PASS')
+        console.log('iOS Simulator HTTP trace smoke (proxy via MCP on disposable clone): PASS')
       }
     } finally {
       await client.close()

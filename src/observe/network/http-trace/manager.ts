@@ -1,12 +1,14 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import type {
-  GetHttpTraceInput,
-  HttpTraceCleanupReport,
-  HttpTraceFailureCode,
-  HttpTraceMode,
-  HttpTracePlatform,
-  StartHttpTraceInput
+import { promisify } from 'node:util'
+import {
+  HTTP_TRACE_INSTRUMENTATION_PREFIX,
+  type GetHttpTraceInput,
+  type HttpTraceCleanupReport,
+  type HttpTraceFailureCode,
+  type HttpTraceMode,
+  type HttpTracePlatform,
+  type StartHttpTraceInput
 } from '../../../contracts/http-trace.js'
 import { getAdbCmd } from '../../../utils/android/commands.js'
 import { getXcrunCmd } from '../../../utils/ios/utils.js'
@@ -29,7 +31,9 @@ import { buildSetupGuidance } from './setup.js'
 
 export type { HttpTraceManagerDeps, StartHttpTraceResult } from './lifecycle.js'
 
+const execFileAsync = promisify(execFile)
 const MAX_RETAINED_STOPPED = 20
+const PID_REFRESH_MIN_INTERVAL_MS = 1_000
 const THREADTIME_PID_RE = /^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s+/
 
 export function createDefaultHttpTraceDeps(
@@ -43,6 +47,11 @@ export function createDefaultHttpTraceDeps(
       const cmd = executable ?? getAdbCmd()
       return execFileSync(cmd, ['-s', deviceId, ...args], { encoding: 'utf8', timeout: 15_000, stdio: 'pipe' }).trim()
     },
+    async execAdbAsync(args, deviceId, executable, timeoutMs = 15_000) {
+      const cmd = executable ?? getAdbCmd()
+      const { stdout } = await execFileAsync(cmd, ['-s', deviceId, ...args], { encoding: 'utf8', timeout: timeoutMs })
+      return stdout.trim()
+    },
     execSimctl(args, executable) {
       const cmd = executable ?? getXcrunCmd()
       return execFileSync(cmd, ['simctl', ...args], { encoding: 'utf8', timeout: 20_000, stdio: 'pipe' }).trim()
@@ -52,6 +61,15 @@ export function createDefaultHttpTraceDeps(
         const cmd = executable ?? getAdbCmd()
         const out = execFileSync(cmd, ['-s', deviceId, 'shell', 'pidof', appId], { encoding: 'utf8', timeout: 5_000, stdio: 'pipe' }).trim()
         return parsePidofOutput(out)
+      } catch {
+        return new Set<number>()
+      }
+    },
+    async resolveAndroidAppPidsAsync(deviceId, appId, executable) {
+      try {
+        const cmd = executable ?? getAdbCmd()
+        const { stdout } = await execFileAsync(cmd, ['-s', deviceId, 'shell', 'pidof', appId], { encoding: 'utf8', timeout: 4_000 })
+        return parsePidofOutput(stdout)
       } catch {
         return new Set<number>()
       }
@@ -124,18 +142,30 @@ export class HttpTraceManager {
     return undefined
   }
 
-  private isAndroidLineOwnedByApp(rec: TraceRecord, line: string, knownPids: Set<number>): boolean {
-    if (!rec.requestedAppId || !this.deps.resolveAndroidAppPids) return true
+  private async checkAndroidLineOwnership(
+    rec: TraceRecord,
+    line: string,
+    pidState: { knownPids: Set<number>; lastRefreshAtMs: number; inFlight: Promise<Set<number> | null> | null }
+  ): Promise<boolean> {
+    if (!rec.requestedAppId || (!this.deps.resolveAndroidAppPidsAsync && !this.deps.resolveAndroidAppPids)) return true
     const match = line.match(THREADTIME_PID_RE)
     if (!match) return true
     const linePid = Number(match[1])
     if (!Number.isInteger(linePid) || linePid <= 0) return false
-    if (knownPids.has(linePid)) return true
-    const refreshed = this.deps.resolveAndroidAppPids(rec.deviceId, rec.requestedAppId, rec.adbCmd)
+    if (pidState.knownPids.has(linePid)) return true
+    const now = Date.now()
+    if (!pidState.inFlight && now - pidState.lastRefreshAtMs < PID_REFRESH_MIN_INTERVAL_MS) return false
+    if (!pidState.inFlight) {
+      pidState.lastRefreshAtMs = now
+      pidState.inFlight = (this.deps.resolveAndroidAppPidsAsync
+        ? this.deps.resolveAndroidAppPidsAsync(rec.deviceId, rec.requestedAppId, rec.adbCmd)
+        : Promise.resolve(this.deps.resolveAndroidAppPids!(rec.deviceId, rec.requestedAppId, rec.adbCmd))
+      ).finally(() => { pidState.inFlight = null })
+    }
+    const refreshed = await pidState.inFlight
     if (refreshed === null) return true
-    knownPids.clear()
-    for (const p of refreshed) knownPids.add(p)
-    return knownPids.has(linePid)
+    pidState.knownPids = refreshed
+    return pidState.knownPids.has(linePid)
   }
 
   private async attachInstrumentationStream(rec: TraceRecord, appId: string): Promise<StartHttpTraceResult | null> {
@@ -145,9 +175,14 @@ export class HttpTraceManager {
       ? ['-s', rec.deviceId, 'logcat', '-v', 'threadtime', '-T', '1', '-s', 'MCPHttp:I']
       : ['simctl', 'spawn', rec.deviceId, 'log', 'stream', '--style', 'syslog', '--predicate', `eventMessage CONTAINS "MCP_HTTP_INSTRUMENTATION" AND (subsystem == "${appId}" OR eventMessage CONTAINS "${appId}")`]
 
-    const knownPids = isAndroid && this.deps.resolveAndroidAppPids
+    const initialPids = isAndroid && this.deps.resolveAndroidAppPids
       ? (this.deps.resolveAndroidAppPids(rec.deviceId, appId, rec.adbCmd) ?? new Set<number>())
       : new Set<number>()
+    const pidState: { knownPids: Set<number>; lastRefreshAtMs: number; inFlight: Promise<Set<number> | null> | null } = {
+      knownPids: initialPids,
+      lastRefreshAtMs: 0,
+      inFlight: null
+    }
 
     let proc: ChildProcess
     try {
@@ -166,8 +201,14 @@ export class HttpTraceManager {
       const lines = buffer.split(/\r?\n/)
       buffer = lines.pop() ?? ''
       for (const line of lines) {
-        if (isAndroid && !this.isAndroidLineOwnedByApp(rec, line, knownPids)) continue
-        parseInstrumentationLine(line, rec.session, appId)
+        if (!line.includes(HTTP_TRACE_INSTRUMENTATION_PREFIX)) continue
+        if (!isAndroid) {
+          parseInstrumentationLine(line, rec.session, appId)
+          continue
+        }
+        void this.checkAndroidLineOwnership(rec, line, pidState).then((owned) => {
+          if (owned && rec.ingesting) parseInstrumentationLine(line, rec.session, appId)
+        })
       }
     })
 
@@ -308,7 +349,7 @@ export class HttpTraceManager {
     }
   }
 
-  async stop(sessionId: string) {
+  async stop(sessionId: string, adbTimeoutMs = 15_000) {
     const existingStop = this.inFlightStops.get(sessionId)
     if (existingStop) return existingStop
     const rec = this.records.get(sessionId)
@@ -317,7 +358,7 @@ export class HttpTraceManager {
     }
     const stopPromise = (async () => {
       const alreadyClean = rec.status === 'stopped' && !rec.cleanupIncomplete && rec.lastCleanup !== null
-      const cleanup = alreadyClean ? rec.lastCleanup! : await cleanupTraceRecord(rec, this.deps)
+      const cleanup = alreadyClean ? rec.lastCleanup! : await cleanupTraceRecord(rec, this.deps, adbTimeoutMs)
       rec.status = 'stopped'
       rec.cleanupIncomplete = cleanup.warnings.length > 0
       rec.lastCleanup = cleanup
@@ -341,7 +382,7 @@ export class HttpTraceManager {
     }
   }
 
-  async shutdown(): Promise<Array<{ trace_id: string; warnings: string[] }>> {
+  async shutdown(adbTimeoutMs = 4_000): Promise<Array<{ trace_id: string; warnings: string[] }>> {
     this.shuttingDown = true
     if (this.inFlightStarts.size > 0) {
       await Promise.allSettled([...this.inFlightStarts])
@@ -349,7 +390,7 @@ export class HttpTraceManager {
     const incomplete: Array<{ trace_id: string; warnings: string[] }> = []
     for (const rec of this.records.values()) {
       if (rec.status !== 'active' && !rec.cleanupIncomplete) continue
-      const result = await this.stop(rec.traceId)
+      const result = await this.stop(rec.traceId, adbTimeoutMs)
       if (result.status === 'stopped' && result.cleanup && result.cleanup.warnings.length > 0) {
         incomplete.push({ trace_id: rec.traceId, warnings: result.cleanup.warnings })
       }
