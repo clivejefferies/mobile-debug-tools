@@ -15,8 +15,10 @@ expected outcome.
 - Check whether the UI has settled: [app readiness](#app-readiness).
 
 To connect an observation to a specific action, use [evidence
-correlation](correlated-evidence.md). For Android performance questions, collect a
-[system trace](system-traces.md) around the interaction.
+correlation](correlated-evidence.md). For performance questions, collect a
+[system trace](system-traces.md) around the interaction. For log-inferred network
+checks and HTTPS capture boundaries, see [network activity](interact.md#classify_action_outcome--get_network_activity)
+and the [HTTP inspection feasibility assessment](../specs/043-http-inspection-feasibility/report.md).
 
 ## get_logs
 

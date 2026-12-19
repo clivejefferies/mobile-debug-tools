@@ -10,6 +10,11 @@ All notable changes to the **Mobile Debug MCP** project will be documented in th
 
 ## [Unreleased]
 
+- Evaluate low-friction Android and iOS HTTPS inspection feasibility (#85):
+  - Added self-contained pre-persistence HTTP redaction, bounded opt-in header/body capture, session isolation, ephemeral 15-minute OpenSSL CA minting, controlled local HTTPS origin, and embedded Node `CONNECT` MITM proxy harness (`test/device/automated/observe/http-inspection-support.ts` and `test/unit/observe/http-inspection-feasibility.test.ts`).
+  - Added disposable cross-platform HTTPS inspection fixtures (`test/fixtures/http-inspection-app/`) and opt-in Android/iOS feasibility runner (`test/device/automated/observe/http-inspection.feasibility.test.ts`).
+  - Published verified Android 17 (`emulator-5554` + read-only `Pixel 9 Pro`) and iOS 26.4 Simulator (`iPhone 17 Pro`) evidence and go/no-go assessment in `docs/specs/043-http-inspection-feasibility/report.md` without modifying public MCP schemas or runtime dependencies.
+
 - Add opt-in evidence-based diagnostic log filtering to `get_logs` (#87):
   - Added `diagnosticMode`, `includeCategories`, and `maxDiagnosticEntries` (`1..200`) options while preserving raw `get_logs` output by default.
   - Added deterministic classification (`crash`, `app_error`, `system_error`, `timeout`, `background_noise`, `unknown`), noise summaries, time bounds, truncation metadata, provenance (`unsupported_signals`), and `evidence_correlation` with explicit non-causality notice.
