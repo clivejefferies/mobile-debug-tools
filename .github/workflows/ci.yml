@@ -130,7 +130,11 @@ jobs:
           node --input-type=module - "$RUNNER_TEMP/preflight-ios.json" <<'JS'
           import fs from 'node:fs'
           const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-          if (typeof payload.ok !== 'boolean' || !payload.idb || !payload.idb_companion) {
+          if (
+            typeof payload.ok !== 'boolean' ||
+            typeof payload.idb !== 'object' || payload.idb === null || typeof payload.idb.installed !== 'boolean' ||
+            typeof payload.idb_companion !== 'object' || payload.idb_companion === null || typeof payload.idb_companion.installed !== 'boolean'
+          ) {
             throw new Error('Unexpected preflight-ios JSON shape')
           }
           JS

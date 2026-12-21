@@ -7,6 +7,10 @@ if (process.env.SKIP_DEVICE_TESTS === '1') {
   log('SKIP_DEVICE_TESTS=1 detected - skipping ios screenshot smoke test')
   process.exit(0)
 }
+if (process.platform !== 'darwin') {
+  log(`Skipping ios screenshot smoke test on ${process.platform}`)
+  process.exit(0)
+}
 
 const helperScript = 'test/device/manual/observe/capture_screenshot.manual.ts'
 if (!fs.existsSync(helperScript)) {
