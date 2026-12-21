@@ -5,9 +5,18 @@ import { systemTraces } from './observe/system-trace.js'
 import { httpTraces } from './observe/network/http-trace/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createServer } from './server-core.js'
+import { resolveToolsetConfig } from './server/toolsets.js'
 import { getSystemStatus } from './system/index.js'
 
-const server = createServer()
+let tools
+try {
+  tools = resolveToolsetConfig()
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+}
+
+const server = createServer({ tools })
 
 if (process.env.MOBILE_DEBUG_MCP_STARTUP_HEALTHCHECK === '1') {
   getSystemStatus().then((res) => {

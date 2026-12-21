@@ -8,6 +8,13 @@ and [tool reference](tools/TOOLS.md) for the current checkout.
 
 All notable changes to the **Mobile Debug MCP** project will be documented in this file.
 
+## [Unreleased]
+
+- Reduce upfront MCP tool-schema token footprint with toolset profiles (`#127`, `Spec 047`):
+  - Added optional `--tools=<profiles>` / `MOBILE_DEBUG_MCP_TOOLS` filtering with named profiles `all` (default, 57 tools), `core` (37), `debugger` (11), `traces` (5), and `network` (4); CLI flag overrides env var, unknown profiles fail fast, and excluded tool calls return `isError: true` with `TOOL_DISABLED`.
+  - Tightened repeated boilerplate descriptions in `src/server/tool-definitions.ts`, reducing compact serialized `all` tool definitions from 90,893 B to 85,639 B (-5,254 B) without changing `inputSchema` shapes or defaults (`core` is 67,668 B).
+  - Added `test/unit/server/toolsets.test.ts` and `test/unit/server/tool_schema_budget.test.ts` (enforcing an 86,500 B budget ceiling on `all` and `core < all`).
+
 ## [0.40.2]
 
 - Update the agent plugin to `0.0.14`, pinned to MCP `0.40.2`.

@@ -10,17 +10,24 @@ import {
 
 import { wrapResponse } from './server/common.js'
 import { toolDefinitions } from './server/tool-definitions.js'
+import { filterToolDefinitions, findProfilesForTool, parseToolsetProfiles, type ToolsetProfile } from './server/toolsets.js'
 import { handleToolCall } from './server/handlers/tool-handlers.js'
 import { withBenchmarkRequest, benchmarkStage } from './utils/benchmark-metrics.js'
 
 export { wrapResponse, toolDefinitions, handleToolCall }
+export type CreateServerOptions = { tools?: ToolsetProfile[] | string }
 
 export const serverInfo = {
   name: 'mobile-debug-mcp',
   version: '0.40.2'
 }
 
-export function createServer() {
+export function createServer(options?: CreateServerOptions) {
+  const profiles = parseToolsetProfiles(options?.tools)
+  const activeTools = filterToolDefinitions(toolDefinitions, profiles)
+  const allToolNames = new Set(toolDefinitions.map(tool => tool.name))
+  const activeToolNames = new Set(activeTools.map(tool => tool.name))
+
   const server = new Server(
     serverInfo,
     {
@@ -44,11 +51,24 @@ export function createServer() {
   }))
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: toolDefinitions
+    tools: activeTools
   }))
 
   server.setRequestHandler(CallToolRequestSchema, async (request: SchemaOutput<typeof CallToolRequestSchema>, extra) => {
     const { name, arguments: args } = request.params
+    if (!activeToolNames.has(name) && allToolNames.has(name)) {
+      const enabling = findProfilesForTool(name).join(', ')
+      return {
+        ...wrapResponse({
+          error: {
+            tool: name,
+            code: 'TOOL_DISABLED',
+            message: `Tool "${name}" is disabled by active toolset profile(s) [${profiles.join(', ')}]. Enable it with --tools=${enabling} (or --tools=all).`
+          }
+        }),
+        isError: true
+      }
+    }
     const operation = () => handleToolCall(name, args as Record<string, unknown>, extra.signal)
     return withBenchmarkRequest(name, () => name.startsWith('expect_') || name.startsWith('wait_for_')
       ? benchmarkStage(name.startsWith('expect_') ? 'assertion_ms' : 'wait_ms', operation) : operation())
