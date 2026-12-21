@@ -19,6 +19,10 @@ try {
   await client.connect(transport)
   const discovery = await call('list_devices')
   for (const platform of ['android', 'ios']) {
+    if (platform === 'ios' && process.platform !== 'darwin') {
+      console.log(`Skipping iOS compact-results smoke on ${process.platform}`)
+      continue
+    }
     const device = discovery.value.devices.find((d: Record<string, any>) => d.platform === platform && d.simulator && (platform === 'android' || d.booted))
     assert(device, `A booted ${platform} simulator/emulator is required`)
     const target = { platform, deviceId: device.id }, appId = platform === 'android' ? 'com.android.settings' : 'com.apple.Preferences'
