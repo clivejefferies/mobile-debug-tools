@@ -65,11 +65,12 @@ function enforceBudget(result: Payload, limit: number) {
 }
 function compactJourney(source: Payload): Payload {
   const steps = Array.isArray(source.steps) ? source.steps.map(object) : []
-  const result: Payload = { ...pick(source, ['stopped_at_step_id']), success: source.success === true,
+  const result: Payload = { ...pick(source, ['stopped_at_step_id', 'failure_code', 'retryable', 'delivery_status', 'dispatch_started']), success: source.success === true,
     evidence: compactEvidence(source.evidence), diagnostics: interactionDiagnostics.retain(source),
     observed_state: observedState(source.evidence), timing: pick(source.timing, ['total_ms']),
     steps: steps.map(step => ({ ...pick(step, ['id', 'type', 'status', 'success', 'reason']),
       result: step.result ? compactResult(object(step.result), String(step.type), 1080) : null })) }
+  if (source.device_readiness) result.device_readiness = pick(source.device_readiness, ['wakefulness', 'lock_state', 'input_ready', 'blockers', 'limitations'])
   if (source.error) {
     const message = object(source.error).message
     const bounded = boundedValue(message)
