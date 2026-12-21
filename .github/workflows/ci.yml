@@ -49,8 +49,8 @@ jobs:
   android-integration:
     name: Android emulator integration (API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
-    # Run on nightly schedule or manual dispatch to avoid long emulator runs on every PR
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    # Run on main pushes, nightly schedule, and manual dispatch to avoid slow emulator runs on every PR
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     strategy:
       fail-fast: false
       matrix:
@@ -71,6 +71,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install debugger fixture SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
