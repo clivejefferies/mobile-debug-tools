@@ -54,7 +54,7 @@ try {
         deviceId: device.id,
         selector: { text: 'Hold me' },
         durationMs: 800,
-        timeoutMs: 15000,
+        actionTimeoutMs: 15000,
         verificationMode: 'full'
       })
       assert.equal(lp.success, true, `long_press failed on ${platform}: ${JSON.stringify(lp)}`)
