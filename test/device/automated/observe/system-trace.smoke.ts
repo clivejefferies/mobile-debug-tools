@@ -22,7 +22,12 @@ async function run() {
     assert.ok(device, 'A running Android emulator is required')
     const target = { platform: 'android', deviceId: device.id }
     const cap = await call('get_system_trace_capabilities', target)
-    if (!cap.supported && Array.isArray(cap.reasons) && cap.reasons.length === 1 && cap.reasons[0] === 'perfetto') {
+    if (
+      !cap.supported &&
+      Array.isArray(cap.reasons) &&
+      cap.reasons.includes('perfetto') &&
+      cap.reasons.every((r: string) => r === 'perfetto' || r === 'tracing_service')
+    ) {
       console.log(`System trace smoke: UNRUN (perfetto unavailable on ${device.id}: ${JSON.stringify(cap.reasons)})`)
       return
     }
