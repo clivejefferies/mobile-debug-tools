@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Nightly device/platform integration runs (03:00 UTC)
+    - cron: '0 3 * * *'
 
 jobs:
   unit:
@@ -40,13 +43,18 @@ jobs:
           JS
       - name: Run unit tests
         run: npm test
+      - name: Check agent plugin package
+        run: npm run check:agent-plugin
 
   android-integration:
-    name: Android emulator integration (manual)
+    name: Android emulator integration (API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
-    needs: unit
-    # only run integration when manually triggered to avoid long runs on every PR
-    if: github.event_name == 'workflow_dispatch'
+    # Run on main pushes, nightly schedule, and manual dispatch to avoid slow emulator runs on every PR
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [30, 34]
     steps:
       - uses: actions/checkout@v4
 
@@ -65,18 +73,83 @@ jobs:
         run: npm ci
 
       - name: Install debugger fixture SDK
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Start Android emulator
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start Android emulator and run integration tests
         uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: google_apis
-          arch: x86_64
-          force-avd-creation: true
-
-      - name: Build and run Android integration tests
         env:
           ADB_TIMEOUT: 120000
           MCP_DEBUGGER_DEVICE: emulator-5554
-        run: npm run test:device
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: true
+          disable-linux-hw-accel: false
+          script: npm run test:device
+
+  ios-macos:
+    name: macOS & iOS toolchain checks
+    runs-on: macos-latest
+    # Run on main pushes, nightly schedule, and manual dispatch to limit macOS runner usage
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run unit tests on macOS
+        run: npm test
+
+      - name: Check LLDB worker Python syntax
+        run: python3 -m py_compile src/debugger/lldb/worker.py src/debugger/lldb/inspection.py src/debugger/lldb/breakpoints.py
+
+      - name: Check Xcode and iOS Simulator availability
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Run iOS preflight diagnostics
+        # Expected to exit 2 on hosted runners without idb or a sample .xcodeproj; verify structured JSON output
+        run: |
+          set +e
+          npm run --silent preflight-ios > "$RUNNER_TEMP/preflight-ios.json" 2>/dev/null
+          exit_code=$?
+          set -e
+          cat "$RUNNER_TEMP/preflight-ios.json"
+          node --input-type=module - "$RUNNER_TEMP/preflight-ios.json" <<'JS'
+          import fs from 'node:fs'
+          const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+          if (
+            typeof payload.ok !== 'boolean' ||
+            typeof payload.idb !== 'object' || payload.idb === null || typeof payload.idb.installed !== 'boolean' ||
+            typeof payload.idb_companion !== 'object' || payload.idb_companion === null || typeof payload.idb_companion.installed !== 'boolean'
+          ) {
+            throw new Error('Unexpected preflight-ios JSON shape')
+          }
+          JS
+          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 2 ]; then
+            exit "$exit_code"
+          fi

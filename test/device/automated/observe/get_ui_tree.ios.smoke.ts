@@ -7,6 +7,10 @@ if (process.env.SKIP_DEVICE_TESTS === '1') {
   log('SKIP_DEVICE_TESTS=1 detected - skipping ios ui tree smoke test')
   process.exit(0)
 }
+if (process.platform !== 'darwin') {
+  log(`Skipping ios ui tree smoke test on ${process.platform}`)
+  process.exit(0)
+}
 
 const helperScript = 'test/device/manual/observe/get_ui_tree.manual.ts'
 if (!fs.existsSync(helperScript)) {

@@ -24,6 +24,10 @@ try {
   assert.equal(wait.failure_code, 'DEBUGGER_PAUSED')
   const blocked = payload(await handleToolCall('tap', { platform: 'android', deviceId: 'fixture', x: 1, y: 1 }))
   assert.equal(blocked.delivery_status, 'not_delivered')
+  const blockedJourney = payload(await handleToolCall('run_journey', { platform: 'android', deviceId: 'fixture', steps: [] }))
+  assert.equal(blockedJourney.failure_code, 'DEBUGGER_PAUSED')
+  assert.equal(blockedJourney.dispatch_started, false)
+  assert.equal(blockedJourney.delivery_status, 'not_delivered')
   await withDebuggerGuard('android', 'other', async () => checkDebuggerGuard(true))
   await assert.rejects(withDebuggerGuard('android', 'fixture', async () => checkDebuggerGuard()), /DEBUGGER_PAUSED/)
   paused = false

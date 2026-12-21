@@ -16,6 +16,10 @@ async function run() {
     await client.connect(transport)
     const discovery = parse(await call('list_devices'))
     for (const platform of ['android', 'ios'] as const) {
+      if (platform === 'ios' && process.platform !== 'darwin') {
+        console.log(`Skipping iOS correlated-evidence smoke on ${process.platform}`)
+        continue
+      }
       const device = discovery.devices.find((d: any) => d.platform === platform && d.simulator &&
         (platform === 'android' || d.booted === true))
       assert.ok(device, `A running ${platform} emulator/simulator is required`)

@@ -20,6 +20,10 @@ try {
   const discovery = await call('list_devices')
 
   for (const platform of ['android', 'ios'] as const) {
+    if (platform === 'ios' && process.platform !== 'darwin') {
+      console.log(`Skipping iOS long-press test on ${process.platform}`)
+      continue
+    }
     const device = discovery.devices?.find((d: Record<string, any>) =>
       d.platform === platform && d.simulator && (platform === 'android' || d.booted)
     ) ?? discovery.devices?.find((d: Record<string, any>) => d.platform === platform && platform === 'android')
@@ -50,6 +54,7 @@ try {
         deviceId: device.id,
         selector: { text: 'Hold me' },
         durationMs: 800,
+        actionTimeoutMs: 15000,
         verificationMode: 'full'
       })
       assert.equal(lp.success, true, `long_press failed on ${platform}: ${JSON.stringify(lp)}`)
