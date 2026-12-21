@@ -49,7 +49,6 @@ jobs:
   android-integration:
     name: Android emulator integration (API ${{ matrix.api-level }})
     runs-on: ubuntu-latest
-    needs: unit
     # Run on nightly schedule or manual dispatch to avoid long emulator runs on every PR
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     strategy:
@@ -91,7 +90,6 @@ jobs:
   ios-macos:
     name: macOS & iOS toolchain checks
     runs-on: macos-latest
-    needs: unit
     # Run on main pushes, nightly schedule, and manual dispatch to limit macOS runner usage
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
