@@ -79,7 +79,7 @@ for (const tool of toolDefinitions) {
     tool.description += '\nSet requireReady=true to also require settled UI readiness (same samples and timeout budget; blockers fail, unknown/unsupported signals stay explicit). Default semantics unchanged.'
   }
   if (tool.name === 'get_ui_tree') tool.description += '\nReturns snapshot_session_id and snapshot_revision for conditional input; compact errors cannot authorize expectations.'
-  if (tool.name === 'run_journey') tool.description += '\nTap steps accept expectedState from same-device get_ui_tree; failure blocks dispatch, stops subsequent steps, and retains compact diagnostics. Not supported as defaults or on other step types.'
+  if (tool.name === 'run_journey') tool.description += '\nTap steps accept expectedState from same-device get_ui_tree; failure blocks dispatch, stops subsequent steps, and returns a diagnostics reference (session_id/result_id) for get_interaction_diagnostics in compact mode. Not supported as defaults or on other step types.'
   if (conditionalTools.has(tool.name)) {
     tool.inputSchema.properties.expectedState = expectedStateJson
     tool.inputSchema.properties.platform ??= { type: 'string', enum: ['android'] }
@@ -90,7 +90,7 @@ for (const tool of toolDefinitions) {
         deviceId: { type: 'string', minLength: 1, pattern: '\\S', not: { enum: ['booted', 'default'] } }
       } }
     }]
-    tool.description += '\nOptional expectedState { snapshotSessionId, snapshotRevision, timeoutMs? } (same-device get_ui_tree; requires explicit platform/deviceId) runs a fresh UI-tree check before input even without verification. PRECONDITION_FAILED/PRECONDITION_UNAVAILABLE means nothing was dispatched; use get_interaction_diagnostics for retained compact evidence. Non-atomic with OS input.'
+    tool.description += '\nOptional expectedState { snapshotSessionId, snapshotRevision, timeoutMs? } (same-device get_ui_tree; requires explicit platform/deviceId) runs a fresh UI-tree check before input even without verification. PRECONDITION_FAILED/PRECONDITION_UNAVAILABLE means nothing was dispatched; use get_interaction_diagnostics with the returned diagnostics reference for retained compact evidence. Non-atomic with OS input.'
   } else {
     tool.inputSchema.allOf = [...(Array.isArray(tool.inputSchema.allOf) ? tool.inputSchema.allOf : []), { not: { required: ['expectedState'] } }]
   }
@@ -118,7 +118,7 @@ for (const tool of toolDefinitions) {
 // Correlation is explicit; an omitted reference creates an independent observation.
 for (const tool of toolDefinitions) {
   tool.inputSchema.properties ??= {}
-  if (['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'adjust_control', 'get_app_readiness', 'wait_for_app_ready'].includes(tool.name)) tool.description += '\nIncludes device_readiness blocker evidence (Android: power/keyguard; iOS: may be unknown/unsupported). Dispatch does not prove readiness; no auto-unlock/wake.'
+  if (['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back', 'adjust_control', 'get_app_readiness', 'wait_for_app_ready'].includes(tool.name)) tool.description += '\nIncludes timestamped device_readiness blocker evidence (Android: power/keyguard; iOS: may be unknown/unsupported). Dispatch does not prove readiness; no auto-unlock/wake.'
   if (['capture_screenshot', 'get_ui_tree', 'get_screen_fingerprint', 'capture_debug_snapshot', 'get_logs', 'read_log_stream', 'get_http_trace'].includes(tool.name)) {
     Object.assign(tool.inputSchema.properties, { actionRef: {
       type: 'object' as const, additionalProperties: false, required: ['sessionId', 'actionId'], properties: {

@@ -3,7 +3,7 @@ import { toolDefinitions } from '../../../src/server/tool-definitions.js'
 import { filterToolDefinitions, VALID_TOOLSET_PROFILES } from '../../../src/server/toolsets.js'
 
 // Hard ceiling for the default compact JSON payload (bytes).
-// Pre-#127 baseline was 90,893 B; post-tightening is 85,639 B.
+// Pre-#127 baseline was 90,893 B; post-tightening is 86,086 B.
 const ALL_TOOLS_BYTE_BUDGET = 86500
 
 const sizes = new Map<string, { tools: number; bytes: number; approxTokens: number }>()

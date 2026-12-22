@@ -72,6 +72,8 @@ async function run() {
   assert.equal(defaultList.tools.length, toolDefinitions.length)
 
   const coreServer = createServer({ tools: 'core' })
+  const dynamicProfiles: readonly string[] = ['core']
+  assert.ok(createServer({ tools: dynamicProfiles }))
   const coreList = await getHandler(coreServer, ListToolsRequestSchema.shape.method.value)({ method: 'tools/list' }, {}) as { tools: typeof toolDefinitions }
   assert.equal(coreList.tools.length, coreTools.length)
   assert.ok(!coreList.tools.some(t => t.name === 'attach_debugger'))

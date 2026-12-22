@@ -10,12 +10,12 @@ import {
 
 import { wrapResponse } from './server/common.js'
 import { toolDefinitions } from './server/tool-definitions.js'
-import { filterToolDefinitions, findProfilesForTool, parseToolsetProfiles, type ToolsetProfile } from './server/toolsets.js'
+import { filterToolDefinitions, findProfilesForTool, parseToolsetProfiles } from './server/toolsets.js'
 import { handleToolCall } from './server/handlers/tool-handlers.js'
 import { withBenchmarkRequest, benchmarkStage } from './utils/benchmark-metrics.js'
 
 export { wrapResponse, toolDefinitions, handleToolCall }
-export type CreateServerOptions = { tools?: ToolsetProfile[] | string }
+export type CreateServerOptions = { tools?: string | readonly string[] }
 
 export const serverInfo = {
   name: 'mobile-debug-mcp',
