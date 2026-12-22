@@ -23,10 +23,10 @@ export async function executeStartApp(args: ToolCallArgs) {
   const platform = requireStringArg(args, 'platform') as PlatformArg
   const appId = requireStringArg(args, 'appId')
   const deviceId = getStringArg(args, 'deviceId')
-  const { verificationMode, actionTimeoutMs } = interactionControls(args)
+  const { verificationMode, responseMode, actionTimeoutMs } = interactionControls(args)
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
-  const res = await measure('dispatch_ms', () => (platform === 'android' ? new AndroidManage().startApp(appId, deviceId, actionTimeoutMs ?? (verificationMode === 'full' && getStringArg(args, 'responseMode') === undefined && args._journey !== true ? undefined : 10000)) : new iOSManage().startApp(appId, deviceId, verificationMode === 'full')))
+  const res = await measure('dispatch_ms', () => (platform === 'android' ? new AndroidManage().startApp(appId, deviceId, actionTimeoutMs ?? (verificationMode === 'full' && responseMode === 'debug' && args._journey !== true ? undefined : 10000)) : new iOSManage().startApp(appId, deviceId, verificationMode === 'full')))
   const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'start_app',
@@ -62,10 +62,10 @@ export async function executeRestartApp(args: ToolCallArgs) {
   const platform = requireStringArg(args, 'platform') as PlatformArg
   const appId = requireStringArg(args, 'appId')
   const deviceId = getStringArg(args, 'deviceId')
-  const { verificationMode, actionTimeoutMs } = interactionControls(args)
+  const { verificationMode, responseMode, actionTimeoutMs } = interactionControls(args)
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
-  const bounded = args._journey === true || verificationMode !== 'full' || args.responseMode !== undefined || actionTimeoutMs !== undefined
+  const bounded = args._journey === true || verificationMode !== 'full' || responseMode === 'compact' || args.responseMode !== undefined || actionTimeoutMs !== undefined
   const res = await measure('dispatch_ms', () => (platform === 'android' ? new AndroidManage().restartApp(appId, deviceId, bounded, actionTimeoutMs ?? 15000) : new iOSManage().restartApp(appId, deviceId, verificationMode === 'full', bounded, actionTimeoutMs ?? 15000)))
   const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId, 'after')) : null
   const result = buildActionExecutionResult({

@@ -7,6 +7,13 @@ type_text, press_back, start_app, restart_app and run_journey. Individual action
 still default to debug; journeys still default to compact. Other tools retain
 their existing response contracts.
 
+To opt into compact responses globally for the eight individual action tools
+without passing `responseMode` on every call, set
+`MCP_DEFAULT_RESPONSE_MODE=compact` or pass `--default-response-mode=compact`
+(CLI overrides env). Valid values are `compact` and `debug`; invalid values fail
+fast at startup. Per-call `responseMode` always overrides the server default,
+and `listTools` reflects the active default on those eight action tools.
+
 Compact results preserve action outcomes, delivery/verification status, failure
 codes and retryability, device-readiness blockers/limitations and correlation IDs.
 They summarize condition observations and state-delta counts instead of returning

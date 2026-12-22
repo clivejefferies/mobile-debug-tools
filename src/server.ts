@@ -4,10 +4,20 @@ import { ToolsObserve } from './observe/index.js'
 import { systemTraces } from './observe/system-trace.js'
 import { httpTraces } from './observe/network/http-trace/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { resolveDefaultResponseModeConfig, setDefaultResponseMode } from './contracts/execution-controls.js'
 import { createServer } from './server-core.js'
 import { getSystemStatus } from './system/index.js'
 
-const server = createServer()
+let defaultResponseMode
+try {
+  defaultResponseMode = resolveDefaultResponseModeConfig()
+  setDefaultResponseMode(defaultResponseMode)
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+}
+
+const server = createServer({ defaultResponseMode })
 
 if (process.env.MOBILE_DEBUG_MCP_STARTUP_HEALTHCHECK === '1') {
   getSystemStatus().then((res) => {
