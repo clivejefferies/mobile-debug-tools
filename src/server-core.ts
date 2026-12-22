@@ -20,7 +20,7 @@ export type CreateServerOptions = { tools?: string | readonly string[]; defaultR
 
 export const serverInfo = {
   name: 'mobile-debug-mcp',
-  version: '0.40.2'
+  version: '0.41.0'
 }
 
 export function createServer(options?: CreateServerOptions) {
