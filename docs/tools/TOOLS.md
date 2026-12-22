@@ -15,6 +15,20 @@ Use the guides below when you need a tool contract or a specific workflow.
 - [System traces](system-traces.md) — Android Perfetto and iOS simulator Time Profiler capture with local artifacts.
 - [Android and iOS simulator runtime debugger](debugger.md) — process attachment, breakpoints, and bounded runtime inspection.
 
+## Toolset profiles
+
+To reduce upfront MCP tool-schema token usage, start the server with a comma-separated list of profiles via `--tools=<profiles>` (or `--tools <profiles>`) or the `MOBILE_DEBUG_MCP_TOOLS` environment variable (`--tools` takes precedence):
+
+| Profile | Tools | Description |
+| --- | ---: | --- |
+| `all` (default) | 57 | Full toolset (backward-compatible default) |
+| `core` | 37 | App lifecycle, observation, waits, assertions, targeting, input, readiness, diagnostics, and journeys |
+| `debugger` | 11 | Android and iOS simulator runtime debugger tools |
+| `traces` | 5 | Android Perfetto and iOS simulator system trace tools |
+| `network` | 4 | Network activity and HTTP trace tools |
+
+Combine profiles as needed (for example `--tools=core,network`). Calling a tool excluded by the active profile returns an MCP error (`isError: true`) with code `TOOL_DISABLED` naming the profile that enables it. Invalid profile names fail fast at startup.
+
 ## Interaction principles
 
 Interactive flows follow a common sequence:
