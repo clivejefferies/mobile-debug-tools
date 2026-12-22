@@ -1,3 +1,4 @@
+import { compactActionResponseModeTools, getDefaultResponseMode, type ResponseMode } from '../../contracts/execution-controls.js'
 import { evidenceSessionId } from '../../observe/evidence.js'
 import { interactionDiagnostics } from './interaction-diagnostics.js'
 import { object, pick, boundedValue, boundedState, observedState, deltaSummary, type Payload } from './compact-state.js'
@@ -81,8 +82,11 @@ function compactJourney(source: Payload): Payload {
   enforceBudget(result, 1280 + 1280 * steps.length + steps.reduce((sum, s) => sum + idBytes(s.id) + deviceBytes(object(s.result).evidence), 0) + idBytes(source.stopped_at_step_id) + deviceBytes(source.evidence))
   return result
 }
-export function finalizeCompactInteraction(name: string, args: ToolCallArgs, response: ToolCallResult) {
-  if (!compactInteractionTools.has(name) || (args.responseMode ?? (name === 'run_journey' ? 'compact' : 'debug')) !== 'compact') return response
+export function finalizeCompactInteraction(name: string, args: ToolCallArgs, response: ToolCallResult, defaultResponseMode?: ResponseMode) {
+  const effectiveDefault = name === 'run_journey'
+    ? 'compact'
+    : (compactActionResponseModeTools.has(name) ? (defaultResponseMode ?? getDefaultResponseMode()) : 'debug')
+  if (!compactInteractionTools.has(name) || (args.responseMode ?? effectiveDefault) !== 'compact') return response
   const item = response.content.find(item => item.type === 'text')
   if (item?.text) {
     const source = object(JSON.parse(item.text))

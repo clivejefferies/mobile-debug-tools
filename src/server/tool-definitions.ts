@@ -1,5 +1,5 @@
 import { interactionDiagnosticsTool } from './schemas/interaction-diagnostics.js'
-import { verificationModeJson, responseModeJson } from '../contracts/execution-controls.js'
+import { verificationModeJson, responseModeJson, compactActionResponseModeTools, type ResponseMode } from '../contracts/execution-controls.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { manageTools } from './definitions/manage.js'
 import { observeTools } from './definitions/observe.js'
@@ -71,7 +71,25 @@ interactionDiagnosticsTool,
 ...baseOrder.map(name => baseTools.get(name)!)
 ]
 
-// Keep the additive execution controls consistent across all action tools.
+export { compactActionResponseModeTools }
+
+export function applyDefaultResponseMode(tools: readonly Tool[], defaultResponseMode: ResponseMode): Tool[] {
+  if (defaultResponseMode === 'debug') return [...tools]
+  return tools.map(tool => {
+    if (!compactActionResponseModeTools.has(tool.name) || !tool.inputSchema?.properties?.responseMode) return tool
+    const properties = tool.inputSchema.properties as Record<string, Record<string, unknown>>
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...properties,
+          responseMode: { ...properties.responseMode, default: defaultResponseMode }
+        }
+      }
+    }
+  })
+}
 for (const tool of toolDefinitions) {
   tool.inputSchema.properties ??= {}
   if (['wait_for_ui', 'wait_for_ui_change'].includes(tool.name)) {
@@ -94,7 +112,7 @@ for (const tool of toolDefinitions) {
   } else {
     tool.inputSchema.allOf = [...(Array.isArray(tool.inputSchema.allOf) ? tool.inputSchema.allOf : []), { not: { required: ['expectedState'] } }]
   }
-  if (['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back'].includes(tool.name)) {
+  if (compactActionResponseModeTools.has(tool.name)) {
     tool.description += '\nCompact results are byte-budgeted summaries; fetch full output via get_interaction_diagnostics (session_id/result_id) without replay. Debug output unchanged.'
     Object.assign(tool.inputSchema.properties, {
       verificationMode: { ...verificationModeJson, default: 'full' },

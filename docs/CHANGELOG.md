@@ -10,6 +10,15 @@ All notable changes to the **Mobile Debug MCP** project will be documented in th
 
 ## [Unreleased]
 
+## [0.41.0]
+
+- Update the agent plugin to `0.0.15`, pinned to MCP `0.41.0`.
+
+- Add configurable server-level default `responseMode` for action tools (`#130`, `Spec 048`):
+  - Added `--default-response-mode=compact|debug` CLI flag and `MCP_DEFAULT_RESPONSE_MODE=compact|debug` environment variable (CLI overrides env; invalid/missing values fail fast at startup).
+  - Applies to the 8 compact-interaction action tools (`start_app`, `restart_app`, `tap`, `tap_element`, `swipe`, `scroll_to_element`, `type_text`, `press_back`), reflects the active default in `listTools` without mutating `toolDefinitions`, keeps built-in default `debug` and `run_journey` default `compact`, and uses resolved `responseMode` for `start_app`/`restart_app` timeout bounding.
+  - Added `test/unit/server/default-response-mode.test.ts` and updated `README.md`, `docs/tools/compact-interactions.md`, and `agent-plugin/skills/mobile-debug-mcp/SKILL.md` (with `TOOL_DISABLED` and lean-context guidance for both `#127` and `#130`).
+
 - Reduce upfront MCP tool-schema token footprint with toolset profiles (`#127`, `Spec 047`):
   - Added optional `--tools=<profiles>` / `MOBILE_DEBUG_MCP_TOOLS` filtering with named profiles `all` (default, 57 tools), `core` (37), `debugger` (11), `traces` (5), and `network` (4); CLI flag overrides env var, unknown profiles fail fast, and excluded tool calls return `isError: true` with `TOOL_DISABLED`.
   - Tightened repeated boilerplate descriptions in `src/server/tool-definitions.ts`, reducing compact serialized `all` tool definitions from 90,893 B to 86,086 B (-4,807 B) without changing `inputSchema` shapes or defaults (`core` is 68,115 B).

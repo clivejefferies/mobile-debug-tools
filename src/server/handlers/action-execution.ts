@@ -2,7 +2,7 @@ import { observeDeviceReadiness, unknownDeviceReadiness } from '../../observe/de
 import type { ToolPayload } from './payload.js'
 import { payloadOf } from './payload.js'
 import { correlatedHandler } from './correlation.js'
-import { interactionControls } from '../../contracts/execution-controls.js'
+import { interactionControls, compactActionResponseModeTools } from '../../contracts/execution-controls.js'
 import { currentEvidenceActionId, markEvidenceVerification } from '../../observe/evidence.js'
 import { measure, withTiming } from '../../utils/timing.js'
 import { randomUUID } from 'node:crypto'
@@ -41,7 +41,7 @@ export function compactAction(result: ToolPayload, verificationMode: Verificatio
 
 function createAction(type: string, args: ToolCallArgs, timing: Record<string, number>) {
   const started = performance.now()
-  const controls = interactionControls(args)
+  const controls = interactionControls(args, compactActionResponseModeTools.has(type) ? undefined : 'debug')
   const expected = validateExpectedState(type, args)
   const condition = expected ? createConditionalAction(args.platform as PlatformArg, args.deviceId as string, expected) : undefined
   const defaultLongPressBudget = Math.max(5000, (typeof args.durationMs === 'number' && Number.isFinite(args.durationMs) ? args.durationMs : 800) + 3000)

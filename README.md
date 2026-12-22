@@ -11,6 +11,9 @@ Native have not been tested. Platform and device limitations are described in th
 [tool reference](docs/tools/TOOLS.md).
 
 Use `responseMode: "compact"` for bounded interaction and journey summaries.
+Set `MCP_DEFAULT_RESPONSE_MODE=compact` or pass `--default-response-mode=compact`
+to make compact the server default for action tools (per-call `responseMode`
+always overrides it; default remains `debug`).
 Retrieve retained details without replaying input with
 [`get_interaction_diagnostics`](docs/tools/compact-interactions.md); debug output
 remains available.

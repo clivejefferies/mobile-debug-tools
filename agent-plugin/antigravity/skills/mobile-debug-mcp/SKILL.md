@@ -298,6 +298,24 @@ MCP server sessions and handles (`elementId`, `snapshot_session_id`, `interactio
 2. Pin the intended `deviceId` explicitly before acting—if an emulator stopped while a physical phone remains connected, omitting `deviceId` would select the remaining online phone. Leave unrelated emulators, physical phones, and user-owned sessions untouched.
 3. Restart only missing owned resources externally if needed, then take a fresh observation (`get_ui_tree`, `capture_screenshot`, or `get_app_readiness`) and acquire fresh handles/sessions. Never automatically replay pre-interruption actions whose delivery outcome is unknown.
 
+## Keep context lean
+
+- **Default compact action responses**: Users can start the server with
+  `--default-response-mode=compact` or `MCP_DEFAULT_RESPONSE_MODE=compact`
+  (CLI overrides env; default remains `debug`) so the eight action tools
+  (`start_app`, `restart_app`, `tap`, `tap_element`, `swipe`, `scroll_to_element`,
+  `type_text`, `press_back`) return bounded summaries without passing
+  `responseMode: "compact"` on every call. Pass `responseMode: "debug"` on an
+  individual call to override, or retrieve the retained full payload via
+  `get_interaction_diagnostics` without replaying input. `run_journey` stays
+  `compact` by default.
+- **Toolset profiles**: Users can limit registered tools with
+  `--tools=core|debugger|traces|network|all` (comma-separated) or
+  `MOBILE_DEBUG_MCP_TOOLS` (CLI overrides env; default `all`). A lean setup for
+  most UI workflows is `--tools=core --default-response-mode=compact`. If a call
+  returns `TOOL_DISABLED`, do not retry blindly—tell the user which `--tools=`
+  flag enables it.
+
 ## Report evidence precisely
 
 State the device, actions taken, observed result, evidence source, and any
