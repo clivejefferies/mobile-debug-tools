@@ -1,5 +1,5 @@
 import { interactionDiagnosticsTool } from './schemas/interaction-diagnostics.js'
-import { verificationModeJson, responseModeJson, type ResponseMode } from '../contracts/execution-controls.js'
+import { verificationModeJson, responseModeJson, compactActionResponseModeTools, type ResponseMode } from '../contracts/execution-controls.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { manageTools } from './definitions/manage.js'
 import { observeTools } from './definitions/observe.js'
@@ -71,7 +71,7 @@ interactionDiagnosticsTool,
 ...baseOrder.map(name => baseTools.get(name)!)
 ]
 
-export const compactActionResponseModeTools = new Set(['start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back'])
+export { compactActionResponseModeTools }
 
 export function applyDefaultResponseMode(tools: readonly Tool[], defaultResponseMode: ResponseMode): Tool[] {
   if (defaultResponseMode === 'debug') return [...tools]

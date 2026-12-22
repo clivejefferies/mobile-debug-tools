@@ -5,7 +5,8 @@ import {
   interactionControls,
   parseDefaultResponseMode,
   resolveDefaultResponseModeConfig,
-  setDefaultResponseMode
+  setDefaultResponseMode,
+  withDefaultResponseMode
 } from '../../../src/contracts/execution-controls.js'
 import {
   applyDefaultResponseMode,
@@ -16,11 +17,11 @@ import { finalizeCompactInteraction } from '../../../src/server/handlers/compact
 import { wrapResponse } from '../../../src/server/common.js'
 
 function run() {
-  // 1. Default and parsing
+  // 1. Default and parsing (only undefined selects built-in default; empty/whitespace throw)
   assert.equal(getDefaultResponseMode(), 'debug')
   assert.equal(parseDefaultResponseMode(), 'debug')
-  assert.equal(parseDefaultResponseMode(''), 'debug')
-  assert.equal(parseDefaultResponseMode('   '), 'debug')
+  assert.throws(() => parseDefaultResponseMode(''), /compact, debug/)
+  assert.throws(() => parseDefaultResponseMode('   '), /compact, debug/)
   assert.equal(parseDefaultResponseMode('compact'), 'compact')
   assert.equal(parseDefaultResponseMode('DEBUG'), 'debug')
   assert.equal(parseDefaultResponseMode(' Compact '), 'compact')
@@ -49,6 +50,18 @@ function run() {
     'compact'
   )
   assert.throws(() => resolveDefaultResponseModeConfig([], { MCP_DEFAULT_RESPONSE_MODE: 'invalid' }), /compact, debug/)
+  assert.throws(() => resolveDefaultResponseModeConfig([], { MCP_DEFAULT_RESPONSE_MODE: '' }), /compact, debug/)
+  assert.throws(() => resolveDefaultResponseModeConfig([], { MCP_DEFAULT_RESPONSE_MODE: '   ' }), /compact, debug/)
+  assert.throws(
+    () => resolveDefaultResponseModeConfig(['--default-response-mode='], { MCP_DEFAULT_RESPONSE_MODE: 'compact' }),
+    /compact, debug/
+  )
+
+  // 3b. AsyncLocalStorage isolation for per-server defaults
+  assert.equal(getDefaultResponseMode(), 'debug')
+  assert.equal(withDefaultResponseMode('compact', () => getDefaultResponseMode()), 'compact')
+  assert.equal(withDefaultResponseMode('compact', () => interactionControls({}).responseMode), 'compact')
+  assert.equal(getDefaultResponseMode(), 'debug')
 
   // 4. Module default + interactionControls + per-call override
   const original = getDefaultResponseMode()
@@ -79,6 +92,29 @@ function run() {
     const debugOverride = JSON.parse(finalizeCompactInteraction('tap', { responseMode: 'debug' }, sample()).content[0].text!)
     assert.equal(debugOverride.extra_debug_field, 'x'.repeat(200))
     assert.equal(debugOverride.diagnostics, undefined)
+
+    // long_press is outside the eight eligible tools and stays debug unless explicitly overridden
+    const longPressDefault = JSON.parse(finalizeCompactInteraction('long_press', {}, wrapResponse({
+      action_id: 'lp-1',
+      action_type: 'long_press',
+      success: true,
+      dispatch_started: true,
+      evidence: { device: { platform: 'android', id: 'emu-1' } },
+      extra_debug_field: 'lp-debug'
+    })).content[0].text!)
+    assert.equal(longPressDefault.extra_debug_field, 'lp-debug')
+    assert.equal(longPressDefault.diagnostics, undefined)
+
+    const longPressCompact = JSON.parse(finalizeCompactInteraction('long_press', { responseMode: 'compact' }, wrapResponse({
+      action_id: 'lp-2',
+      action_type: 'long_press',
+      success: true,
+      dispatch_started: true,
+      evidence: { device: { platform: 'android', id: 'emu-1' } },
+      extra_debug_field: 'lp-debug'
+    })).content[0].text!)
+    assert.equal(longPressCompact.diagnostics?.available, true)
+    assert.equal(longPressCompact.extra_debug_field, undefined)
 
     // run_journey keeps its own 'compact' default even when server default is 'debug'
     setDefaultResponseMode('debug')

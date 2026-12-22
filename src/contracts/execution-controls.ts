@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { z } from 'zod'
 
 export const verificationModes = ['none', 'light', 'full'] as const
@@ -10,10 +11,19 @@ export type ResponseMode = z.infer<typeof responseModeSchema>
 export const verificationModeJson = { type: 'string', enum: [...verificationModes] }
 export const responseModeJson = { type: 'string', enum: [...responseModes] }
 
+export const compactActionResponseModeTools = new Set([
+  'start_app', 'restart_app', 'tap', 'tap_element', 'swipe', 'scroll_to_element', 'type_text', 'press_back'
+])
+
+const defaultResponseModeStore = new AsyncLocalStorage<ResponseMode>()
 let configuredDefaultResponseMode: ResponseMode = 'debug'
 
+export function withDefaultResponseMode<T>(mode: ResponseMode, fn: () => T): T {
+  return defaultResponseModeStore.run(mode, fn)
+}
+
 export function getDefaultResponseMode(): ResponseMode {
-  return configuredDefaultResponseMode
+  return defaultResponseModeStore.getStore() ?? configuredDefaultResponseMode
 }
 
 export function setDefaultResponseMode(mode: ResponseMode): void {
@@ -24,7 +34,7 @@ export function setDefaultResponseMode(mode: ResponseMode): void {
 }
 
 export function parseDefaultResponseMode(raw?: string): ResponseMode {
-  if (raw === undefined || raw.trim() === '') return 'debug'
+  if (raw === undefined) return 'debug'
   const normalized = raw.trim().toLowerCase()
   if ((responseModes as readonly string[]).includes(normalized)) return normalized as ResponseMode
   throw new Error(`Invalid default response mode: ${raw}. Valid values: ${responseModes.join(', ')}`)
@@ -57,7 +67,7 @@ export function resolveDefaultResponseModeConfig(
 }
 
 function resolveResponseMode(raw: unknown, fallback?: ResponseMode): ResponseMode {
-  return ((typeof raw === 'string' ? raw : undefined) as ResponseMode | undefined) ?? fallback ?? configuredDefaultResponseMode
+  return ((typeof raw === 'string' ? raw : undefined) as ResponseMode | undefined) ?? fallback ?? getDefaultResponseMode()
 }
 
 export function interactionControls(args: Record<string, unknown>, fallbackResponseMode?: ResponseMode) {

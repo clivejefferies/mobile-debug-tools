@@ -9,7 +9,7 @@
 
 - Supported values: `compact`, `debug` (case-insensitive, trimmed).
 - Precedence: `--default-response-mode` CLI flag > `MCP_DEFAULT_RESPONSE_MODE` environment variable > built-in default `'debug'`.
-- Empty/whitespace-only values fall back to `'debug'`.
+- Only absent (`undefined`) values fall back to `'debug'`; explicitly empty/whitespace-only values fail fast.
 - Missing CLI value (`--default-response-mode` with no following value or followed by another `--` flag) or invalid value throws an explicit error listing valid values (`compact, debug`), causing `src/server.ts` to log to stderr and exit with code `1`.
 
 ### Affected Tools

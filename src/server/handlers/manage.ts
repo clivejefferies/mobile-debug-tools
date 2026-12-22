@@ -26,7 +26,8 @@ export async function executeStartApp(args: ToolCallArgs) {
   const { verificationMode, responseMode, actionTimeoutMs } = interactionControls(args)
   const uiFingerprintBefore = verificationMode === 'full' ? await measure('pre_observation_ms', () => captureActionFingerprint(platform, deviceId)) : null
   notifyActionStart()
-  const res = await measure('dispatch_ms', () => (platform === 'android' ? new AndroidManage().startApp(appId, deviceId, actionTimeoutMs ?? (verificationMode === 'full' && responseMode === 'debug' && args._journey !== true ? undefined : 10000)) : new iOSManage().startApp(appId, deviceId, verificationMode === 'full')))
+  const bounded = args._journey === true || verificationMode !== 'full' || responseMode === 'compact' || args.responseMode !== undefined || actionTimeoutMs !== undefined
+  const res = await measure('dispatch_ms', () => (platform === 'android' ? new AndroidManage().startApp(appId, deviceId, actionTimeoutMs ?? (bounded ? 10000 : undefined)) : new iOSManage().startApp(appId, deviceId, verificationMode === 'full')))
   const uiFingerprintAfter = verificationMode === 'full' ? await measure('post_observation_ms', () => captureActionFingerprint(platform, deviceId, 'after')) : null
   const result = buildActionExecutionResult({
     actionType: 'start_app',

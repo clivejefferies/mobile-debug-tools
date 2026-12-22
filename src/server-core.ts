@@ -8,7 +8,7 @@ import {
   CallToolRequestSchema
 } from '@modelcontextprotocol/sdk/types.js'
 
-import { getDefaultResponseMode, parseDefaultResponseMode, type ResponseMode } from './contracts/execution-controls.js'
+import { getDefaultResponseMode, parseDefaultResponseMode, withDefaultResponseMode, type ResponseMode } from './contracts/execution-controls.js'
 import { wrapResponse } from './server/common.js'
 import { applyDefaultResponseMode, toolDefinitions } from './server/tool-definitions.js'
 import { filterToolDefinitions, findProfilesForTool, parseToolsetProfiles } from './server/toolsets.js'
@@ -73,7 +73,7 @@ export function createServer(options?: CreateServerOptions) {
         isError: true
       }
     }
-    const operation = () => handleToolCall(name, args as Record<string, unknown>, extra.signal)
+    const operation = () => withDefaultResponseMode(defaultResponseMode, () => handleToolCall(name, args as Record<string, unknown>, extra.signal))
     return withBenchmarkRequest(name, () => name.startsWith('expect_') || name.startsWith('wait_for_')
       ? benchmarkStage(name.startsWith('expect_') ? 'assertion_ms' : 'wait_ms', operation) : operation())
   })
